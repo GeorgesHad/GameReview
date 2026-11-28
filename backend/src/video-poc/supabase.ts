@@ -21,7 +21,7 @@ const columns = 'id,filename,size_bytes,duration_ms,sha256,status,expires_at,bus
 
 async function supabaseFetch(url: URL, init: RequestInit) {
   try {
-    return await fetch(url, { ...init, signal: AbortSignal.timeout(12_000), redirect: 'error' });
+    return await fetch(url, { ...init, signal: AbortSignal.timeout(12_000), redirect: 'manual' });
   } catch {
     throw new VideoError(502, 'SUPABASE_UNAVAILABLE', 'The DEV database or sign-in service is unreachable. Try again.');
   }
