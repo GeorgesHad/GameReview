@@ -75,6 +75,16 @@ The Phase 1 DEV Worker and deployment smoke test have passed. The following setu
 
 The lab uses sequential 32 MiB parts, upload URLs valid for up to 15 minutes, and 30-minute playback URLs. It reserves bytes transactionally against one shared DEV budget and allows up to 20 recordings and open reservations combined. Test multi-GB uploads only after checking account-wide R2 usage and approving a temporary DEV cap that fits below the 10 GB budget alongside other usage. The maximum supported lab cap is `9750000000` bytes. Revert to `250000000` and delete all test objects and reservations afterward. The app does not account for unrelated bucket activity or make R2 a hard billing cap.
 
+### Diagnose a failed R2 upload
+
+In Cloudflare **Workers & Pages → football-match-review-dev → Observability → Logs**, filter for `event = "r2.operation"` and `requestId` equal to the application ID shown by the lab or the `X-Request-ID` response header. For the initial upload, add `operation = "CreateMultipartUpload"`. For failures only, add `outcome = "error"`. Inspect `category`, `stage`, `providerStatus`, `providerCode`, `providerRequestId` or `providerRayId`, `exceptionType`, `reason`, and `durationMs`. Presigning does not contact R2, so its provider fields are empty. For CPU usage, inspect the invocation's `$workers.cpuTimeMs` and `$workers.outcome` separately. The R2 duration is wall time.
+
+- `authorization_failure`: check that the access key ID and secret belong to the same R2 key pair and that it has **Object Read & Write** access to the DEV bucket. For `SignatureDoesNotMatch`, also check the endpoint and signed headers.
+- `bucket_not_found` or `unexpected_redirect`: verify the exact bucket name, account ID, and the bucket's S3 endpoint in Cloudflare. The lab uses the standard endpoint documented above.
+- `network_failure`, `runtime_exception`, `signing_failure`, or `malformed_response`: use `stage`, `exceptionType` and `reason` to distinguish timeout, runtime/API compatibility, signing and XML or metadata problems. Share the request ID and diagnostic fields when troubleshooting.
+
+A failed start releases its reservation when signing or request setup failed before dispatch, or when R2 returned a definitive rejection. An ambiguous failure retains its reservation and three-minute protection window. For a stale **Starting** row, wait until **Delete** is enabled, then confirm deletion. The Worker checks the multipart list, aborts matching uploads, and checks that the object is absent before releasing quota. If cleanup fails, correct the R2 settings and retry deletion. The R2 lifecycle fallback cleans up parts but does not release the database reservation by itself.
+
 To retire the lab, delete test recordings and incomplete uploads, then remove the DEV frontend variables and Worker settings and deploy again. Revoke the bucket-scoped credential when it is no longer needed. The DEV-only migration has its own history entry. Remove its schema with a reviewed forward migration when retiring it.
 
 ## Prepare DEV and PROD data services

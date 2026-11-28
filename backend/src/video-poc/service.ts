@@ -1,6 +1,7 @@
 import { partBytes, sizeOfPart } from '../../../shared/contracts/video-poc';
 import type { NewRecording, Recording, VideoLibrary } from '../../../shared/contracts/video-poc';
 import { VideoError } from './error';
+import { R2Failure } from './r2-diagnostics';
 import type { R2Object, R2Part, R2VideoStore } from './r2';
 import type { VideoRepository, VideoRow } from './supabase';
 
@@ -47,8 +48,22 @@ export class VideoService {
     if (!('row' in reservation)) throw new Error('Unexpected reservation result');
     if (reservation.result === 'existing') return metadata(reservation.row);
 
-    // A failed or ambiguous create keeps the reservation for explicit cleanup.
-    const providerId = await this.storage.start(recording.id);
+    let providerId: string;
+    try {
+      providerId = await this.storage.start(recording.id);
+    } catch (error) {
+      // An ambiguous create keeps its lease and reservation until R2 cleanup.
+      if (error instanceof R2Failure && error.startRejected) {
+        try {
+          await this.db.remove(reservation.row);
+        } catch (cleanupError) {
+          throw new VideoError(502, 'RESERVATION_CLEANUP_FAILED',
+            'R2 rejected the upload and its reservation could not be released. Delete the reservation after the displayed time.',
+            { cause: cleanupError });
+        }
+      }
+      throw error;
+    }
     const created = await this.db.change(reservation.row, { status: 'uploading', upload_id: providerId, busy_until: null });
     return metadata(created);
   }

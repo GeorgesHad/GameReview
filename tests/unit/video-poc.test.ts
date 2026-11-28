@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import app from '../../backend/src';
 import { videoConfig } from '../../backend/src/video-poc/config';
 import { R2VideoStore } from '../../backend/src/video-poc/r2';
+import { R2Failure } from '../../backend/src/video-poc/r2-diagnostics';
 import { VideoService } from '../../backend/src/video-poc/service';
 import type { VideoRow } from '../../backend/src/video-poc/supabase';
 import { partBytes, sizeOfPart, videoPocPath } from '../../shared/contracts/video-poc';
@@ -30,8 +31,8 @@ function setup(rowInitial = row) {
   let current: VideoRow | undefined = { ...rowInitial };
   const db = {
     list: vi.fn(async () => current ? [current] : []), usage: vi.fn(async () => current?.size_bytes ?? 0),
-    get: vi.fn(async () => current), reserve: vi.fn(async () => ({ result: 'existing' as const, row: rowInitial })),
-    claim: vi.fn(async (record: VideoRow, status: 'completing' | 'deleting') => {
+    get: vi.fn(async () => current), reserve: vi.fn(async (): Promise<{ result: 'existing' | 'created'; row: VideoRow }> => ({ result: 'existing', row: rowInitial })),
+    claim: vi.fn(async (record: VideoRow, status: 'completing' | 'deleting'): Promise<VideoRow | undefined> => {
       current = { ...record, status, busy_until: new Date(Date.now() + 60_000).toISOString() };
       return current;
     }),
@@ -51,7 +52,74 @@ function setup(rowInitial = row) {
   return { service: new VideoService(db, r2, 6_000_000_000), db, r2, parts };
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe('R2 diagnostics', () => {
+  it.each([
+    [403, 'SignatureDoesNotMatch', 'authorization_failure', true],
+    [404, 'NoSuchBucket', 'bucket_not_found', true],
+    [503, 'SlowDown', 'provider_failure', false],
+  ])('logs a safe HTTP %i S3 error and preserves the request ID', async (status, code, category, startRejected) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const fetch = vi.fn().mockResolvedValue(new Response(
+      `<Error><Code>${code}</Code><Message>${env.R2_SECRET_ACCESS_KEY}</Message><RequestId>provider-fixture</RequestId></Error>`,
+      { status },
+    ));
+    vi.stubGlobal('fetch', fetch);
+    const store = new R2VideoStore(videoConfig(env)!, 'app-fixture');
+    await expect(store.start(id)).rejects.toMatchObject({ category, startRejected });
+    expect((fetch.mock.calls[0]?.[0] as Request).redirect).toBe('manual');
+    expect(warn).toHaveBeenCalledWith(expect.objectContaining({
+      event: 'r2.operation', requestId: 'app-fixture', operation: 'CreateMultipartUpload', method: 'POST',
+      providerStatus: status, providerCode: code, providerRequestId: 'provider-fixture', category,
+      durationMs: expect.any(Number),
+    }));
+    expect(JSON.stringify(warn.mock.calls)).not.toContain(env.R2_SECRET_ACCESS_KEY);
+  });
+
+  it('distinguishes signing, network, redirect and malformed XML without printing exception details verbatim', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const store = new R2VideoStore(videoConfig(env)!, 'app-fixture');
+    const secret = 'signed-url-query-must-not-leak';
+    const sign = vi.spyOn(crypto.subtle, 'importKey').mockRejectedValueOnce(new TypeError(`crypto failed ${secret}`));
+    const fetch = vi.fn().mockRejectedValueOnce(new TypeError(`fetch failed https://example.test/?X-Amz-Signature=${secret}`))
+      .mockResolvedValueOnce(new Response(null, { status: 301, headers: { location: `https://example.test/${secret}` } }))
+      .mockResolvedValueOnce(new Response(`<InitiateMultipartUploadResult><UploadId>${secret}`));
+    vi.stubGlobal('fetch', fetch);
+    await expect(store.start(id)).rejects.toMatchObject({ category: 'signing_failure', startRejected: true });
+    expect(fetch).not.toHaveBeenCalled();
+    sign.mockRestore();
+    await expect(store.start(id)).rejects.toMatchObject({ category: 'network_failure', startRejected: false });
+    await expect(store.start(id)).rejects.toMatchObject({ category: 'unexpected_redirect', startRejected: false });
+    await expect(store.start(id)).rejects.toMatchObject({ category: 'malformed_response', startRejected: false });
+    expect(warn.mock.calls.map(([entry]) => [entry.stage, entry.providerStatus, entry.exceptionType])).toEqual([
+      ['signing', null, 'TypeError'], ['fetch', null, 'TypeError'], ['response_validate', 301, null], ['xml_parse', 200, 'Error'],
+    ]);
+    expect(JSON.stringify(warn.mock.calls)).not.toContain(secret);
+  });
+
+  it('only clears an unknown upload after a complete list and scopes abort to its exact key', async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(new Response('<ListMultipartUploadsResult><IsTruncated>true</IsTruncated></ListMultipartUploadsResult>'))
+      .mockResolvedValueOnce(new Response(`<ListMultipartUploadsResult><IsTruncated>false</IsTruncated>
+        <Upload><Key>video-poc/${id}.mp4</Key><UploadId>match</UploadId></Upload>
+        <Upload><Key>video-poc/${id}.mp4-other</Key><UploadId>other</UploadId></Upload>
+        </ListMultipartUploadsResult>`))
+      .mockResolvedValueOnce(new Response('<Error><Code>NoSuchUpload</Code></Error>', { status: 404 }));
+    vi.stubGlobal('fetch', fetch);
+    const store = new R2VideoStore(videoConfig(env)!, 'app-fixture');
+    await expect(store.abortUnknown(id)).rejects.toMatchObject({ category: 'malformed_response' });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await expect(store.abortUnknown(id)).resolves.toBeUndefined();
+    expect(fetch).toHaveBeenCalledTimes(3);
+    const abort = fetch.mock.calls[2]?.[0] as Request;
+    expect(abort.method).toBe('DELETE');
+    expect(new URL(abort.url).searchParams.get('uploadId')).toBe('match');
+  });
+});
 
 describe('DEV video authorization', () => {
   it('disables the routes outside DEV or when unconfigured and denies an anonymous caller in DEV', async () => {
@@ -115,8 +183,32 @@ describe('DEV video authorization', () => {
 });
 
 describe('multipart lifecycle', () => {
+  it('releases only definitively rejected starts and keeps ambiguous reservations until cleanup can confirm absence', async () => {
+    const starting: VideoRow = { ...row, status: 'starting', upload_id: null };
+    const input = { id, name: row.filename, size: row.size_bytes, durationMs: row.duration_ms, sha256: row.sha256 };
+    const { service, db, r2 } = setup(starting);
+    db.reserve.mockResolvedValue({ result: 'created', row: starting });
+    r2.start.mockRejectedValueOnce(new R2Failure('network_failure', 'No response.'));
+    await expect(service.start(input)).rejects.toMatchObject({ code: 'R2_FAILED' });
+    expect(db.remove).not.toHaveBeenCalled();
+    db.claim.mockResolvedValueOnce(undefined);
+    await expect(service.delete(id)).rejects.toMatchObject({ code: 'RECORDING_BUSY' });
+    expect(r2.abortUnknown).not.toHaveBeenCalled();
+    r2.abortUnknown.mockRejectedValueOnce(new R2Failure('provider_failure', 'Cannot list multipart uploads.'));
+    await expect(service.delete(id)).rejects.toMatchObject({ code: 'R2_FAILED' });
+    expect(db.remove).not.toHaveBeenCalled();
+    await service.delete(id);
+    expect(r2.abortUnknown).toHaveBeenCalledTimes(2);
+    expect(db.remove).toHaveBeenCalledTimes(1);
+
+    const rejected = setup(starting);
+    rejected.db.reserve.mockResolvedValue({ result: 'created', row: starting });
+    rejected.r2.start.mockRejectedValueOnce(new R2Failure('authorization_failure', 'Rejected.', { startRejected: true }));
+    await expect(rejected.service.start(input)).rejects.toMatchObject({ code: 'R2_FAILED' });
+    expect(rejected.db.remove).toHaveBeenCalledWith(starting);
+  });
   it('creates a same-object part URL with signed upload id, part number and length, and allows unsigned playback ranges', async () => {
-    const store = new R2VideoStore(videoConfig(env)!);
+    const store = new R2VideoStore(videoConfig(env)!, 'fixture-request');
     const part = new URL((await store.signPart(id, 'provider/+session', 173, 32)).url);
     expect(part.hostname).toBe(`${env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`);
     expect(part.pathname).toBe(`/fixture-bucket/video-poc/${id}.mp4`);

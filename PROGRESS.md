@@ -3,7 +3,7 @@
 | Phase | Status | Exit criteria |
 | --- | --- | --- |
 | 1. Foundation | Complete for DEV. The owner confirmed the GitHub Actions deployment and live Phase 1 smoke checks passed. | Reproducible CI, the Worker and frontend deployment, and liveness on the DEV origin. |
-| 2. Video proof of concept | Implemented and verified with automated tests in the cloud workspace. Live DEV integration checks pending. | Apply DEV-only migrations and configure Supabase Auth and private R2. Prove authorized multipart upload, resume, unmodified bytes, seeking with HTTP Range, signed URL renewal, and confirmed cleanup. Check CORS, signed lengths and CPU on the deployed free plan. |
+| 2. Video proof of concept | Deployed in DEV. The owner confirmed Supabase authentication, admin membership, database migrations, metadata extraction and quota reservation. Live multipart initialization returned 502 and needs a retry with the new R2 diagnostics. | Prove authorized multipart upload, resume, unmodified bytes, seeking with HTTP Range, signed URL renewal, and confirmed cleanup. Check CORS, signed lengths and CPU on the deployed free plan. |
 | 3. Accounts, teams and matches | Pending | Provision accounts, verify cross-team denials, manage roster and ordered recordings, and keep drafts isolated. |
 | 4. Analysis and notes | Pending | Validate and commit an idempotent CSV import, edit individual notes, and verify personal and team-wide visibility. |
 | 5. Player playback | Pending | Full match and manual/automatic highlight modes, recording transitions, URL renewal and compatible mobile/desktop playback. |

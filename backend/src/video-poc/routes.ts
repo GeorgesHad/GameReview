@@ -15,7 +15,7 @@ videoRoutes.use('*', async (context, next) => {
   if (!config) return context.notFound();
 
   const db = await requireDevAdmin(config, context.req.header('Authorization'));
-  context.set('videoService', new VideoService(db, new R2VideoStore(config), config.limit));
+  context.set('videoService', new VideoService(db, new R2VideoStore(config, context.get('requestId')), config.limit));
   await next();
 });
 
