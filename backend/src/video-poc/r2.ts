@@ -113,7 +113,7 @@ export class R2VideoStore {
     let response: Response;
     try {
       response = await this.signer.fetch(this.url(id, query), {
-        ...init, signal: AbortSignal.timeout(20_000), redirect: 'error',
+        ...init, signal: AbortSignal.timeout(20_000), redirect: 'manual',
       });
     } catch {
       throw new R2Failure();
