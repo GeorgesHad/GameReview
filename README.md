@@ -42,6 +42,27 @@ The shell and liveness endpoint need a private GitHub repository and a Cloudflar
 
 Use Cloudflare **Worker → Logs** to inspect request IDs, safe route labels, status and timing, and compare the deployed version and Git SHA with the health response. For a Worker rollback use **Worker → Deployments** and select a known good version. Check database compatibility before rolling back. Worker rollback leaves database migrations and data in place.
 
+## Set up the Phase 3 team app
+
+The main application lives at `/app`, with protected roster and password pages. Users sign in with email and password and select an active team when they have more than one membership. Session and team selection survive reloads in the same browser tab. Sign-out and closing the tab end that local session. The DEV video lab keeps its separate sign-in and storage.
+
+1. After the Phase 3 merge, run **Actions → Apply Supabase migrations** on `develop` with **Apply** unchecked. Review the plan, then rerun with **Apply** checked. Verify `20261129000000` (core records) and `20261129010000` (team administration) appear in both history columns. Retain the foundation and DEV lab migration history. The migrations extend the existing project in place.
+2. In the existing DEV Supabase project, keep email/password enabled, public signup and anonymous sign-ins disabled, and the Site URL set to the DEV origin. Keep the existing Worker `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, and encrypted `SUPABASE_SERVER_SECRET_KEY`. The DEV browser build reuses the existing `VIDEO_POC_SUPABASE_URL` and `VIDEO_POC_SUPABASE_PUBLISHABLE_KEY` Actions variables. No new DEV Worker variables, R2 settings, SMTP, or third-party services are required. The DEV R2 bucket remains `gamereview`.
+3. Open `/app` as the existing team admin. Use **Team members → Create player** to create a confirmed password account and add it to the current team. Give initial or reset passwords to the player privately. The player can change their own password under **Password**. Keep at least one active administrator. A roster display name and shirt number are team-local. Player codes become stable once assigned.
+4. To link an existing identity, the owner confirms the intended user and team and that the user controls their own password. Have them privately change any temporary password they received from another team admin before linking. Copy the UUIDs from **Supabase → Authentication → Users** and `public.teams`. In that project's **SQL Editor**, approve the pair. A team admin enters the approved user UUID under **Team members → Link existing user**. The approval expires after seven days and is consumed on successful linking.
+
+   ```sql
+   insert into public.team_link_approvals (team_id, user_id)
+   values ('<team-uuid>'::uuid, '<auth-user-uuid>'::uuid)
+   on conflict (team_id, user_id) do update set expires_at = now() + interval '7 days';
+   ```
+
+An admin reset applies only to an active player account created through that team that has never belonged to another team. A linked identity uses self-service password change or owner recovery. If an account was created but its roster assignment could not be confirmed, refresh the roster first. The owner can check the Auth user and use the approved linking procedure for an unassigned account. During an unconfirmed password reset, linking and roster changes for that user stay blocked. Wait two minutes before retrying the authorized reset. If it persists, the owner should reconcile the Auth outcome before clearing the profile's `password_reset_lease` and `password_reset_until` together.
+
+For PROD later, apply the shared migrations on `main` against the separate PROD project, set the corresponding three Supabase Worker bindings, and add the public Actions variables `PROD_SUPABASE_URL` and `PROD_SUPABASE_PUBLISHABLE_KEY`. Wrangler preserves dashboard variables for the selected Worker. The DEV lab remains unavailable in PROD.
+
+To validate DEV, sign in as an admin and a player, create a confirmed test account, try an approved link, change and reset a password, and confirm a deactivated member loses team access after reload. Test a mixed-role account across two teams, including direct requests to an unauthorized team roster and attempts to demote the last admin. Verify logout and session expiry. These provider-backed checks supplement the automated SQL and simulated browser tests. The match and player review pages are placeholders.
+
 ## Enable the DEV video lab
 
 The Phase 1 DEV Worker and deployment smoke test have passed. The following setup applies to `football-match-review-dev` only. Production continues to serve the foundation shell.
@@ -153,6 +174,6 @@ Use the Supabase project's **Settings → API Keys** for the publishable and ser
 
 Keep original uploaded MP4 bytes separately under owner control. Before a production migration, run the [Supabase logical backup procedure](https://supabase.com/docs/guides/platform/migrating-within-supabase/backup-restore) using a trusted cloud runner with the matching project connection. Keep schema, roles, data, migration history and any required Auth records in an owner-controlled encrypted location. Keep provider settings and key rotation instructions separately, and check Auth recovery on a disposable environment before relying on backups. A database or Worker rollback cannot recover deleted R2 bytes on its own.
 
-Phase 2 live deployment, Supabase Auth and migration checks, actual R2 multipart and CORS, and playback on real devices require verification. Use the [roadmap](PROGRESS.md) for those acceptance gates. The sample CSV at `tests/fixtures/sample-notes.csv` is for later import testing.
+The owner confirmed the Phase 2 live DEV video workflow. Phase 3 migrations, Auth administration and team flows still require live DEV verification. Use the [roadmap](PROGRESS.md) for those acceptance gates. The sample CSV at `tests/fixtures/sample-notes.csv` is for later import testing.
 
 test

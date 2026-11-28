@@ -78,6 +78,8 @@ jobs:
         env:
           VITE_VIDEO_POC_SUPABASE_URL: ${{ github.ref_name == 'develop' && vars.VIDEO_POC_SUPABASE_URL || '' }}
           VITE_VIDEO_POC_SUPABASE_PUBLISHABLE_KEY: ${{ github.ref_name == 'develop' && vars.VIDEO_POC_SUPABASE_PUBLISHABLE_KEY || '' }}
+          VITE_APP_SUPABASE_URL: ${{ github.ref_name == 'main' && vars.PROD_SUPABASE_URL || '' }}
+          VITE_APP_SUPABASE_PUBLISHABLE_KEY: ${{ github.ref_name == 'main' && vars.PROD_SUPABASE_PUBLISHABLE_KEY || '' }}
       - name: Confirm the deploy commit is still the branch tip
         env:
           GH_TOKEN: ${{ github.token }}
@@ -101,7 +103,7 @@ jobs:
             exit 1
           fi
           deploy_args=(--env "$TARGET" --tag "$GITHUB_SHA")
-          if [[ "$TARGET" == dev ]]; then deploy_args+=(--keep-vars); fi
+          deploy_args+=(--keep-vars)
           npx --no-install wrangler deploy "${deploy_args[@]}"
           for attempt in 1 2 3 4 5 6; do
             if curl -fsS --max-time 10 "$BASE_URL/api/v1/health" |

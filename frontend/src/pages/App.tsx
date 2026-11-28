@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { HealthResponse } from '../../../shared/contracts/health';
 import { getHealth } from '../api/getHealth';
+import { applicationEnabled } from '../application/config';
 import { videoLabEnabled } from '../video-poc/config';
 
 type Connection = { state: 'checking' } | { state: 'unreachable' } | { state: 'connected'; health: HealthResponse };
@@ -73,6 +74,7 @@ export function App() {
               </p>
             )}
           </section>
+          {applicationEnabled && <a className="lab-button lab-primary mt-5 inline-flex w-fit items-center" href="/app">Open team app</a>}
           {videoLabEnabled && <a className="lab-link mt-5 text-sm" href="/video-poc">Open DEV video lab</a>}
         </div>
         <div className="field" aria-hidden="true">

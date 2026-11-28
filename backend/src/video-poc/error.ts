@@ -1,7 +1,1 @@
-import type { ContentfulStatusCode } from 'hono/utils/http-status';
-
-export class VideoError extends Error {
-  constructor(readonly status: ContentfulStatusCode, readonly code: string, message: string, options?: ErrorOptions) {
-    super(message, options);
-  }
-}
+export { ApiError as VideoError } from '../error';
