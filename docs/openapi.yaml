@@ -33,63 +33,64 @@ paths:
   /api/v1/me:
     get:
       operationId: getAccount
-      summary: Get the verified identity and active team memberships
+      summary: List the verified account and its accessible teams and categories
       security: [{ AppBearer: [] }]
       responses:
-        '200':
-          description: The signed-in account and active roles. The response is not cached.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Account' }
+        '200': { $ref: '#/components/responses/CurrentAccount' }
+        default: { $ref: '#/components/responses/AccountError' }
+    patch:
+      operationId: updateProfile
+      summary: Update your own profile display name
+      security: [{ AppBearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProfileName' }
+      responses:
+        '204': { description: Saved. }
+        default: { $ref: '#/components/responses/AccountError' }
+  /api/v1/teams/{teamId}/categories:
+    parameters:
+      - $ref: '#/components/parameters/TeamId'
+    post:
+      operationId: createCategory
+      summary: Create a category as an elevated coach
+      security: [{ AppBearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CategoryName' }
+      responses:
+        '201': { $ref: '#/components/responses/CreatedEntity' }
+        default: { $ref: '#/components/responses/AccountError' }
+  /api/v1/teams/{teamId}/categories/{categoryId}:
+    parameters:
+      - $ref: '#/components/parameters/TeamId'
+      - $ref: '#/components/parameters/CategoryId'
+    patch:
+      operationId: renameCategory
+      summary: Rename a category as an elevated coach
+      security: [{ AppBearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CategoryName' }
+      responses:
+        '204': { description: Saved. }
         default: { $ref: '#/components/responses/AccountError' }
   /api/v1/teams/{teamId}/members:
-    parameters: [{ $ref: '#/components/parameters/TeamId' }]
+    parameters:
+      - $ref: '#/components/parameters/TeamId'
     get:
-      operationId: listTeamMembers
-      summary: List active and inactive roster memberships as an active team admin
+      operationId: listTeamDirectory
+      summary: List team memberships as an elevated coach
       security: [{ AppBearer: [] }]
-      parameters:
-        - in: query
-          name: after
-          schema: { type: string, format: uuid }
-          description: Cursor from the previous response. Returns up to 50 members.
+      parameters: [{ $ref: '#/components/parameters/RosterCursor' }]
       responses:
-        '200':
-          description: Team-local roster page and optional next cursor.
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [members, next]
-                properties:
-                  members: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/Member' } }
-                  next: { type: [string, 'null'], format: uuid }
-        default: { $ref: '#/components/responses/AccountError' }
-    post:
-      operationId: createPlayer
-      summary: Create a confirmed Supabase account and an active player membership
-      security: [{ AppBearer: [] }]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/CreatePlayer' }
-      responses:
-        '201': { $ref: '#/components/responses/CreatedMembership' }
-        default: { $ref: '#/components/responses/AccountError' }
-  /api/v1/teams/{teamId}/members/link:
-    parameters: [{ $ref: '#/components/parameters/TeamId' }]
-    post:
-      operationId: linkExistingPlayer
-      summary: Add an owner-approved existing Auth identity as a player
-      security: [{ AppBearer: [] }]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/LinkPlayer' }
-      responses:
-        '201': { $ref: '#/components/responses/CreatedMembership' }
+        '200': { $ref: '#/components/responses/RosterPage' }
         default: { $ref: '#/components/responses/AccountError' }
   /api/v1/teams/{teamId}/members/{memberId}:
     parameters:
@@ -97,43 +98,117 @@ paths:
       - $ref: '#/components/parameters/MemberId'
     patch:
       operationId: updateTeamMember
-      summary: Update the roster name, shirt number, role or active status
-      description: A player needs a stable team-local code. The last active team admin cannot be demoted or deactivated.
+      summary: Change another member’s team display name, role or active status
       security: [{ AppBearer: [] }]
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/MemberUpdate' }
+            schema: { $ref: '#/components/schemas/TeamMemberUpdate' }
       responses:
-        '204': { description: Membership saved. }
+        '204': { description: Saved. }
         default: { $ref: '#/components/responses/AccountError' }
   /api/v1/teams/{teamId}/members/{memberId}/reset-password:
     parameters:
       - $ref: '#/components/parameters/TeamId'
       - $ref: '#/components/parameters/MemberId'
     post:
-      operationId: adminResetPlayerPassword
-      summary: Reset an active single-team player account created for this team
-      description: Existing linked users, admins and users with another membership require their own password change or owner recovery.
+      operationId: resetTeamPlayerPassword
+      summary: Reset an eligible team-local player as an elevated coach
       security: [{ AppBearer: [] }]
       requestBody:
         required: true
         content:
           application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              required: [password]
-              properties:
-                password: { $ref: '#/components/schemas/AccountPassword' }
+            schema: { $ref: '#/components/schemas/PasswordReset' }
       responses:
-        '204': { description: Password changed with Supabase Auth. }
+        '204': { description: Saved. }
+        default: { $ref: '#/components/responses/AccountError' }
+  /api/v1/teams/{teamId}/categories/{categoryId}/members:
+    parameters:
+      - $ref: '#/components/parameters/TeamId'
+      - $ref: '#/components/parameters/CategoryId'
+    get:
+      operationId: listCategoryRoster
+      summary: List the roster in a category you coach
+      security: [{ AppBearer: [] }]
+      parameters: [{ $ref: '#/components/parameters/RosterCursor' }]
+      responses:
+        '200': { $ref: '#/components/responses/RosterPage' }
+        default: { $ref: '#/components/responses/AccountError' }
+    post:
+      operationId: createCategoryAccount
+      summary: Create a confirmed player or an elevated-coach-provisioned regular coach
+      security: [{ AppBearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateCategoryAccount' }
+      responses:
+        '201': { $ref: '#/components/responses/CreatedEntity' }
+        default: { $ref: '#/components/responses/AccountError' }
+  /api/v1/teams/{teamId}/categories/{categoryId}/members/link:
+    parameters:
+      - $ref: '#/components/parameters/TeamId'
+      - $ref: '#/components/parameters/CategoryId'
+    post:
+      operationId: assignCategoryAccount
+      summary: Assign a known team member or link an owner-approved identity
+      security: [{ AppBearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LinkCategoryAccount' }
+      responses:
+        '201': { $ref: '#/components/responses/CreatedEntity' }
+        default: { $ref: '#/components/responses/AccountError' }
+  /api/v1/teams/{teamId}/categories/{categoryId}/members/{memberId}:
+    parameters:
+      - $ref: '#/components/parameters/TeamId'
+      - $ref: '#/components/parameters/CategoryId'
+      - $ref: '#/components/parameters/MemberId'
+    patch:
+      operationId: updateCategoryRosterName
+      summary: Update another member’s display name in this category
+      security: [{ AppBearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProfileName' }
+      responses:
+        '204': { description: Saved. }
+        default: { $ref: '#/components/responses/AccountError' }
+    delete:
+      operationId: removeCategoryAssignment
+      summary: Remove a category assignment while retaining the team membership
+      security: [{ AppBearer: [] }]
+      responses:
+        '204': { description: Saved. }
+        default: { $ref: '#/components/responses/AccountError' }
+  /api/v1/teams/{teamId}/categories/{categoryId}/members/{memberId}/reset-password:
+    parameters:
+      - $ref: '#/components/parameters/TeamId'
+      - $ref: '#/components/parameters/CategoryId'
+      - $ref: '#/components/parameters/MemberId'
+    post:
+      operationId: resetCategoryPlayerPassword
+      summary: Reset an eligible player whose assignments are within the coach’s scope
+      security: [{ AppBearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PasswordReset' }
+      responses:
+        '204': { description: Saved. }
         default: { $ref: '#/components/responses/AccountError' }
   /api/v1/video-poc/recordings:
     get:
       operationId: listDevRecordings
-      summary: List the active DEV admin's recordings and shared budget
+      summary: List the active DEV elevated coach's recordings and shared budget
       security: [{ DevBearer: [] }]
       responses:
         '200':
@@ -228,17 +303,27 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
-      description: Verified Supabase password session for this environment. Roster routes require a current active team admin.
+      description: Verified Supabase password session for this environment. Roster routes require current coaching access to the category or an elevated coach for a team-wide operation.
     DevBearer:
       type: http
       scheme: bearer
       bearerFormat: JWT
-      description: A DEV Supabase access token for an active admin on the configured team.
+      description: A DEV Supabase access token for an active elevated coach on the configured DEV team.
   parameters:
     TeamId:
       in: path
       name: teamId
       required: true
+      schema: { type: string, format: uuid }
+    CategoryId:
+      in: path
+      name: categoryId
+      required: true
+      schema: { type: string, format: uuid }
+    RosterCursor:
+      in: query
+      name: after
+      description: Cursor from the previous page.
       schema: { type: string, format: uuid }
     MemberId:
       in: path
@@ -256,8 +341,23 @@ components:
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
-    CreatedMembership:
-      description: Player membership created.
+    CurrentAccount:
+      description: Account and active scope. The response is not cached.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Account' }
+    RosterPage:
+      description: Up to 50 roster memberships and the next cursor, if any.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [members, next]
+            properties:
+              members: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/Member' } }
+              next: { type: [string, 'null'], format: uuid }
+    CreatedEntity:
+      description: Created category or assigned parent membership.
       content:
         application/json:
           schema:
@@ -286,6 +386,9 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
   schemas:
+    Role:
+      type: string
+      enum: [player, coach, elevated_coach]
     Account:
       type: object
       required: [userId, displayName, teams]
@@ -296,11 +399,19 @@ components:
           type: array
           items:
             type: object
-            required: [id, name, role]
+            required: [id, name, role, categories]
             properties:
               id: { type: string, format: uuid }
               name: { type: string }
-              role: { type: string, enum: [admin, player] }
+              role: { $ref: '#/components/schemas/Role' }
+              categories:
+                type: array
+                items:
+                  type: object
+                  required: [id, name]
+                  properties:
+                    id: { type: string, format: uuid }
+                    name: { type: string }
     AccountPassword:
       type: string
       format: password
@@ -308,43 +419,62 @@ components:
       minLength: 8
       maxLength: 72
       description: Maximum 72 UTF-8 bytes. Supabase may enforce additional project password rules.
-    CreatePlayer:
+    PasswordReset:
       type: object
       additionalProperties: false
-      required: [displayName, playerCode, shirtNumber, email, password]
+      required: [password]
+      properties:
+        password: { $ref: '#/components/schemas/AccountPassword' }
+    ProfileName:
+      type: object
+      additionalProperties: false
+      required: [displayName]
       properties:
         displayName: { type: string, minLength: 1, maxLength: 120 }
-        playerCode: { type: string, pattern: '^(?!ALL$)[A-Z0-9_-]{1,32}$' }
-        shirtNumber: { type: [integer, 'null'], minimum: 0, maximum: 999 }
+    CategoryName:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+    CreateCategoryAccount:
+      type: object
+      additionalProperties: false
+      required: [displayName, email, password, role]
+      properties:
+        displayName: { type: string, minLength: 1, maxLength: 120 }
         email: { type: string, format: email, maxLength: 254 }
         password: { $ref: '#/components/schemas/AccountPassword' }
-    LinkPlayer:
+        role: { type: string, enum: [player, coach] }
+    LinkCategoryAccount:
       type: object
       additionalProperties: false
-      required: [displayName, playerCode, shirtNumber, userId]
+      required: [displayName, userId]
       properties:
-        displayName: { type: string, minLength: 1, maxLength: 120 }
-        playerCode: { type: string, pattern: '^(?!ALL$)[A-Z0-9_-]{1,32}$' }
-        shirtNumber: { type: [integer, 'null'], minimum: 0, maximum: 999 }
+        displayName: { type: string, minLength: 1, maxLength: 120, description: Used only for a new parent membership. }
         userId: { type: string, format: uuid }
-    MemberUpdate:
+    TeamMemberUpdate:
       type: object
-      required: [displayName, playerCode, shirtNumber, role, active]
+      additionalProperties: false
+      required: [displayName, role, active]
       properties:
         displayName: { type: string, minLength: 1, maxLength: 120 }
-        playerCode: { type: [string, 'null'], pattern: '^(?!ALL$)[A-Z0-9_-]{1,32}$' }
-        shirtNumber: { type: [integer, 'null'], minimum: 0, maximum: 999 }
-        role: { type: string, enum: [admin, player] }
+        role: { $ref: '#/components/schemas/Role' }
         active: { type: boolean }
     Member:
-      allOf:
-        - $ref: '#/components/schemas/MemberUpdate'
-        - type: object
-          required: [id, userId, canResetPassword]
-          properties:
-            id: { type: string, format: uuid }
-            userId: { type: string, format: uuid }
-            canResetPassword: { type: boolean }
+      type: object
+      required: [id, userId, displayName, role, active, categoryIds, canResetPassword]
+      properties:
+        id: { type: string, format: uuid }
+        userId: { type: string, format: uuid }
+        displayName: { type: string }
+        role: { $ref: '#/components/schemas/Role' }
+        active: { type: boolean }
+        categoryIds:
+          type: array
+          description: Active explicit assignments visible to the caller. Elevated access is implicit.
+          items: { type: string, format: uuid }
+        canResetPassword: { type: boolean }
     DevRecordingInput:
       type: object
       required: [id, name, size, durationMs, sha256]

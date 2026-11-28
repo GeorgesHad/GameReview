@@ -3,9 +3,11 @@ import { expect, test } from '@playwright/test';
 const uid = '15d1490e-f758-4e1e-bcf2-c2d4fa63bf9d';
 const adminTeam = '8be46735-cf65-4baf-8610-a300114ecf48';
 const playerTeam = 'a58701af-1f73-44fc-ace0-6d039a5860c3';
+const general = 'df370e04-e410-4999-86c0-e73c014bbbe2';
+const senior = 'f32ccddc-fb82-4ef4-9c00-24c60d3f066b';
 const user = { id: uid, email: 'member@example.test', aud: 'authenticated' };
 const account = { userId: uid, displayName: 'Test member', teams: [
-  { id: adminTeam, name: 'Green FC', role: 'admin' }, { id: playerTeam, name: 'Blue FC', role: 'player' },
+  { id: adminTeam, name: 'Green FC', role: 'elevated_coach', categories: [{ id: general, name: 'General' }, { id: senior, name: 'Senior' }] }, { id: playerTeam, name: 'Blue FC', role: 'player', categories: [{ id: general, name: 'General' }] },
 ] };
 const authOrigin = 'https://project-fixture.supabase.co';
 const cors = { 'Access-Control-Allow-Origin': 'http://127.0.0.1:4173', 'Access-Control-Allow-Methods': 'POST, PUT, OPTIONS',
@@ -37,7 +39,7 @@ test('protects routes, persists team and session across reload, and signs out', 
     expect(route.request().headers().authorization).toBe(`Bearer ${accessToken}`);
     return expired ? route.fulfill({ status: 401, json: { error: { code: 'SIGN_IN_REQUIRED' } } }) : route.fulfill({ json: account });
   });
-  await page.route(`**/api/v1/teams/${adminTeam}/members`, async (route) => {
+  await page.route(`**/api/v1/teams/${adminTeam}/categories/*/members`, async (route) => {
     rosterCalls++;
     return route.fulfill({ json: { members: [], next: null } });
   });
@@ -54,14 +56,18 @@ test('protects routes, persists team and session across reload, and signs out', 
   await signIn('wrong-password');
   await expect(page.getByRole('alert')).toContainText('Sign-in failed');
   await signIn(password);
-  await expect(page.getByRole('heading', { name: 'Team members' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Create player' })).toBeEnabled();
+  await expect(page.getByRole('heading', { name: 'Category roster' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Create account' })).toBeEnabled();
+  await page.getByLabel('Active category').selectOption(senior);
+  await expect(page.getByRole('button', { name: 'Create account' })).toBeEnabled();
+  await page.reload();
+  await expect(page.getByLabel('Active category')).toHaveValue(senior);
   await page.getByLabel('Active team').selectOption(playerTeam);
-  await expect(page.getByRole('alert')).toContainText('administrator');
-  await expect(page.getByRole('link', { name: 'Team members' })).toHaveCount(0);
+  await expect(page.getByRole('alert')).toContainText('do not have access');
+  await expect(page.getByRole('link', { name: 'Category roster' })).toHaveCount(0);
   await page.reload();
   await expect(page.getByLabel('Active team')).toHaveValue(playerTeam);
-  await page.getByRole('link', { name: 'Password', exact: true }).click();
+  await page.getByRole('link', { name: 'Account', exact: true }).click();
   await page.getByLabel('Current password').fill(password);
   await page.getByLabel('New password', { exact: true }).fill('new-fixture-password');
   await page.getByLabel('Confirm new password').fill('new-fixture-password');

@@ -42,7 +42,7 @@ export class VideoService {
 
   async start(recording: NewRecording) {
     const reservation = await this.db.reserve(recording);
-    if (reservation.result === 'forbidden') throw new VideoError(403, 'ADMIN_REQUIRED', 'Active DEV admin membership is required.');
+    if (reservation.result === 'forbidden') throw new VideoError(403, 'ELEVATED_COACH_REQUIRED', 'Active DEV elevated coach membership is required.');
     if (reservation.result === 'conflict') throw new VideoError(409, 'RECORDING_CONFLICT', 'This upload ID belongs to a different recording.');
     if (reservation.result === 'quota') throw new VideoError(409, 'QUOTA_EXCEEDED', 'The DEV storage budget or recording limit is full. Delete test recordings and retry.');
     if (!('row' in reservation)) throw new Error('Unexpected reservation result');

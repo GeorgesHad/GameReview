@@ -47,7 +47,7 @@ export default function VideoLab() {
       </header>
       {session ? <Workspace key={session.user.id} /> : (
         <form className="lab-panel max-w-md space-y-4" onSubmit={(event) => void signIn(event)}>
-          <h2 className="text-xl font-semibold">DEV admin sign-in</h2>
+          <h2 className="text-xl font-semibold">DEV elevated coach sign-in</h2>
           <label className="lab-label">Email<input className="lab-input" type="email" name="email" autoComplete="username" required /></label>
           <label className="lab-label">Password<input className="lab-input" type="password" name="password" autoComplete="current-password" required /></label>
           <button className="lab-button lab-primary" disabled={signingIn}>{signingIn ? 'Signing in…' : 'Sign in'}</button>

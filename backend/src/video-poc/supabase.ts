@@ -19,20 +19,20 @@ type Reservation = { result: 'created' | 'existing'; row: VideoRow } | { result:
 const rows = 'video_poc_recordings';
 const columns = 'id,filename,size_bytes,duration_ms,sha256,status,expires_at,busy_until,upload_id';
 
-export async function requireDevAdmin(config: VideoConfig, authorization: string | undefined) {
+export async function requireDevElevatedCoach(config: VideoConfig, authorization: string | undefined) {
   const userId = await verifySupabaseUser(config, authorization);
   const db = new VideoRepository(config, userId);
-  if (!await db.isActiveAdmin()) throw new VideoError(403, 'ADMIN_REQUIRED', 'This account is not an active admin of the configured DEV team.');
+  if (!await db.isActiveElevatedCoach()) throw new VideoError(403, 'ELEVATED_COACH_REQUIRED', 'This account is not an active elevated coach of the configured DEV team.');
   return db;
 }
 
 export class VideoRepository {
   constructor(private readonly config: VideoConfig, private readonly owner: string) {}
 
-  async isActiveAdmin() {
+  async isActiveElevatedCoach() {
     const memberships = await this.request<{ user_id: string }[]>('team_memberships', {
       select: 'user_id,teams!inner(id)', team_id: `eq.${this.config.team}`, user_id: `eq.${this.owner}`,
-      active: 'eq.true', role: 'eq.admin', 'teams.active': 'eq.true', limit: '1',
+      active: 'eq.true', role: 'eq.elevated_coach', 'teams.active': 'eq.true', limit: '1',
     });
     return memberships.length === 1;
   }

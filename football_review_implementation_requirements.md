@@ -8,9 +8,9 @@
 
 ## 1. Implementation brief
 
-Build a responsive, private web application that lets football coaches/admins upload match recordings and import timestamped feedback assigned to players. Players can watch the full recordings or review only their assigned highlights. The application initially serves one team, but its data model and authorization must support more than one team without a rewrite.
+Build a responsive, private web application that lets football coaches upload match recordings and import timestamped feedback assigned to players. Players can watch the full recordings or review only their assigned highlights. The application initially serves one team, but its data model and authorization must support more than one team without a rewrite.
 
-The admin already has the recordings locally and analyses them outside the application. The admin is responsible for supplying footage in the supported V1 playback format, including any necessary conversion of GoPro recordings before upload. Do not build a local note-generation tool, a video annotation editor, or a transcoding pipeline. Testing will use compatible sample videos and manually written CSV files.
+The coach already has the recordings locally and analyses them outside the application. The coach is responsible for supplying footage in the supported V1 playback format, including any necessary conversion of GoPro recordings before upload. Do not build a local note-generation tool, a video annotation editor, or a transcoding pipeline. Testing will use compatible sample videos and manually written CSV files.
 
 Implement a small, maintainable modular monolith. Prefer standard libraries and straightforward code over unnecessary abstractions. The owner is a Java/Spring developer; keep the TypeScript backend easy to understand, debug and potentially replace with Spring Boot in the future.
 
@@ -28,7 +28,7 @@ Implement a small, maintainable modular monolith. Prefer standard libraries and 
 | Mandatory V1 | Optional / deferred |
 |---|---|
 | Private login and account management | Lower-quality video variants (optional follow-up) |
-| Team-scoped admins and players | Local notes-generation utility (separate future project) |
+| Category-scoped players and coaches | Local notes-generation utility (separate future project) |
 | Match management and multiple ordered recordings | Clip extraction / permanent highlight files |
 | Original-quality, resumable direct uploads | HLS / adaptive bitrate / cloud transcoding |
 | CSV import and manual correction of notes | Viewing history, progress tracking, analytics |
@@ -38,7 +38,7 @@ Implement a small, maintainable modular monolith. Prefer standard libraries and 
 | Restore original recordings without losing notes | Tactical drawing, live streaming, AI analysis |
 | Separate cloud DEV/PROD and useful diagnostics | Enterprise infrastructure / microservices |
 
-No public sign-up, no public videos, no requirement to view footage in the admin interface to create feedback. Admin playback may be available for verification, but must never be a prerequisite for publishing or editing notes.
+No public sign-up, no public videos, no requirement to view footage in the coach interface to create feedback. Coach playback may be available for verification, but must never be a prerequisite for publishing or editing notes.
 
 ## 3. Technology and deployment
 
@@ -58,11 +58,11 @@ No public sign-up, no public videos, no requirement to view footage in the admin
 | Testing | Vitest, Playwright, CI checks |
 | Source control | Private GitHub repository |
 | Deployment | GitHub + Cloudflare Workers Builds or CI-driven Wrangler deployment |
-| Local video processing | Admin prepares compatible files externally (e.g. FFmpeg if necessary); not a V1 application dependency |
+| Local video processing | Coach prepares compatible files externally (e.g. FFmpeg if necessary); not a V1 application dependency |
 
 ```mermaid
 flowchart LR
-  A[Admin browser] --> W[Cloudflare Worker: React assets + Hono API]
+  A[Coach browser] --> W[Cloudflare Worker: React assets + Hono API]
   P[Player browser] --> W
   W --> S[Supabase PostgreSQL + Auth]
   W -. authorizes and signs .-> R[(Private R2 bucket)]
@@ -93,40 +93,38 @@ football-review/
 
 ### Roles and membership
 
-- Each authenticated person has one global identity/profile.
-- A team has many memberships; a user may belong to several teams.
-- Roles are scoped to a membership: `admin` or `player`. No global role on the profile is used for ordinary authorization.
-- Team admins manage that team's players, matches, uploads, imports and notes. They can see all notes for their team and inspect footage if desired.
-- Players can read published matches/recordings and only feedback assigned to them or marked team-wide. Players cannot access drafts, archived matches, other players' private feedback, or other teams' data.
-- The owner provisions initial teams/admins through controlled setup/seed procedures. No public team creation, platform-admin UI, or academy hierarchy in V1. If a user has multiple active memberships, allow selection of the active team; for one membership, select it automatically.
-- Store player-specific display identifiers (e.g. shirt number, if used) on the membership, not the global user. Preserve stable membership IDs independently of shirt changes.
-- Removing a user from a team disables the membership rather than destroying historical note assignments. Deactivated accounts/memberships cannot gain new access.
+- Each person has one global Auth identity and profile. A parent team represents an independent club or academy. Its categories (such as U-15, U-18 and Senior) contain the match and roster scopes.
+- A person may have one membership per parent team and multiple category assignments. Roles live on the parent membership. Users select an active team and category when they have several options.
+- **Players** can read published matches, recordings, and their own or category-wide feedback in assigned categories. They cannot see drafts, archived matches, another player's private feedback or any roster administration.
+- **Coaches** manage players, matches, recordings, uploads, notes, CSV imports, publication and storage lifecycle actions within assigned categories. They cannot manage coaches, create categories or grant roles.
+- **Elevated coaches** have access to all existing and future categories in their own parent team. They can create or edit categories, manage players and coaches, assign coaches to categories, and elevate or demote other coaches. They cannot act across independent parent teams.
+- Internal user and parent membership UUIDs remain stable. Users do not maintain player codes or shirt numbers. Removing a category assignment preserves other assignments and historical notes. Disabling a parent membership ends new access to all its categories. Roster operations cannot change the actor's own authorization or category assignment. The last active elevated coach is protected from removal and demotion, including concurrent changes.
+- The owner provisions independent teams and their first elevated coaches through controlled setup. No public team creation, global administration UI or academy hierarchy beyond categories is in scope.
 
 ### Account workflow
 
-- Admin creates player accounts, communicates initial credentials privately, and can manage/reset team-local player access. Players can change their own password.
-- Use Supabase Auth password sign-in. Proposed V1 default: admin supplies a unique email as the login identifier; accounts are created through the trusted admin API, with confirmation handled by that provisioning process. No mandatory SMTP, self-registration, magic-link or password-reset email workflow. If a username-only flow is desired later, specify it separately rather than inventing fake email identities.
-- Team admins must not be able to reset a global identity used by other teams or take over a different team's existing account. For shared identities, initial linking and account recovery can be handled by the owner using a controlled operator procedure. Do not silently reset credentials on account collisions.
-- No need for MFA, enterprise SSO or advanced account recovery for this personal-use V1.
+- Coaches create players in authorized categories. Elevated coaches can also create regular coaches, who can be assigned to multiple categories. Use the existing Supabase identity for assignments within the same organization. Linking an existing identity to an independent parent team requires explicit owner approval.
+- Use Supabase Auth email/password and the controlled provisioning flow. The operator or authorized coach provides initial credentials privately. No mandatory email flow, self-registration, external SMTP or MFA. Users can change their own password and personal display name.
+- Roster names can be category-local. Account resets affect the global identity. Only an active player account created for the parent team, with no other parent membership and no active assignment outside the coach's access, can be reset by that coach. Shared and owner-linked accounts require self-service change or owner recovery. Passwords are never overwritten on account collisions.
 
 ### Security requirements
 
-- Verify Supabase access tokens server-side using the supported SDK/JWKS or equivalent signature validation; check issuer, expiry, applicable audience and current user identity. Never trust a role/team ID supplied by the browser without authorization.
-- Enforce membership, role, match visibility and note assignments on **every** applicable API, including list/detail, import, mutation, archive, restore, upload completion, and signed playback URL issuance.
-- Use database constraints and team-consistent foreign keys or equivalent transactional checks to prevent cross-team links. Prevent direct client-side access to protected data: configure RLS and grants accordingly; if a server-only privileged DB client is used, Hono must enforce all authorization because privileged keys can bypass RLS. Keep privileged credentials exclusively server-side.
+- Verify Supabase access tokens server-side using the supported SDK/JWKS or equivalent signature validation; check issuer, expiry, applicable audience and current user identity. Never trust a role, team ID or category ID supplied by the browser without authorization.
+- Enforce active parent membership, role, category access, match visibility and note assignments on **every** applicable API, including list/detail, import, mutation, archive, restore, upload completion, and signed playback URL issuance.
+- Use database constraints and team-consistent foreign keys or equivalent transactional checks to prevent cross-team and cross-category links. Prevent direct client-side access to protected data: configure RLS and grants accordingly; if a server-only privileged DB client is used, Hono must enforce all authorization because privileged keys can bypass RLS. Keep privileged credentials exclusively server-side.
 - R2 buckets remain private. Sign short-lived object-specific URLs only after authorization. Do not expose R2 credentials. A signed URL is a bearer capability; an already issued URL may remain usable until it expires or the object is deleted. Do not promise instantaneous revocation or DRM.
 - Use HTTPS, safe session handling, input validation and safe text rendering. Do not log credentials, tokens, full signed URLs, or private note contents. Treat imported text as data, not executable HTML. Avoid storing authenticated API responses in shared caches.
 
 ## 5. Match management
 
-Each match belongs to one team. Admins can create, list, edit, publish, archive, restore and permanently delete matches.
+Each match belongs to one category within a parent team. Authorized coaches can create, list, edit, publish, archive, restore and permanently delete matches. Recordings, playback URL issuance, notes, imports and storage lifecycle operations inherit the match category.
 
-Minimum metadata: opponent, match date, status, team ID. Support competition, result and home/away venue as optional metadata. Record creation/update timestamps and relevant publication/expiry metadata.
+Minimum metadata: opponent, match date, status, team ID and category ID. Support competition, result and home/away venue as optional metadata. Record creation/update timestamps and relevant publication/expiry metadata.
 
-| State | Player access | Admin access |
+| State | Player access | Authorized coach access |
 |---|---|---|
 | Draft | No | Manage metadata, upload footage, import/edit notes |
-| Published | Yes, team-scoped | Manage, inspect and archive |
+| Published | Yes, within an assigned category | Manage, inspect and archive |
 | Archived | No | Retained metadata, notes, video identities; restore or delete |
 | Permanently deleted | No | No; remove associated data and files after confirmed cleanup |
 
@@ -136,8 +134,8 @@ A transient archiving/deleting/restoring state may be used internally for safe r
 
 - Each match may contain any reasonable number of named, ordered recordings (e.g. first half, second half). Each recording has a permanent database ID, stable import key, title, display order, duration, original file size/name, checksum and storage status.
 - Every note belongs to exactly one recording and uses a start/end timestamp relative to that recording's timeline. A note must not span two files; use separate notes if needed. Reordering recordings must not affect note associations.
-- Admin selects files and initiates uploads within the app; no routine Cloudflare dashboard interaction.
-- Preserve the exact bytes and quality of the file supplied by the admin. For V1, support browser-compatible MP4 with H.264 (AVC), 8-bit 4:2:0 video and AAC audio (or no audio); use a broadly compatible encoding profile/level. MP4 alone does not guarantee compatibility. Native H.265/HEVC GoPro recordings and other formats are not required to work in V1. The admin prepares compatible files externally before upload, if needed. Do not implement format conversion, automatic transcoding, or a separate codec-detection pipeline. Perform practical browser metadata/playability checks before upload where feasible and report unsupported files or playback failures clearly. Test seeking and playback on the target browsers. Recommend fast-start MP4 (metadata at the beginning) for externally prepared files. Notes must refer to the timeline of the actual file uploaded, and that exact prepared file must be kept locally for checksum-based restoration.
+- Coach selects files and initiates uploads within the app; no routine Cloudflare dashboard interaction.
+- Preserve the exact bytes and quality of the file supplied by the coach. For V1, support browser-compatible MP4 with H.264 (AVC), 8-bit 4:2:0 video and AAC audio (or no audio); use a broadly compatible encoding profile/level. MP4 alone does not guarantee compatibility. Native H.265/HEVC GoPro recordings and other formats are not required to work in V1. The coach prepares compatible files externally before upload, if needed. Do not implement format conversion, automatic transcoding, or a separate codec-detection pipeline. Perform practical browser metadata/playability checks before upload where feasible and report unsupported files or playback failures clearly. Test seeking and playback on the target browsers. Recommend fast-start MP4 (metadata at the beginning) for externally prepared files. Notes must refer to the timeline of the actual file uploaded, and that exact prepared file must be kept locally for checksum-based restoration.
 - Support multi-gigabyte files, including files above the single-upload limit. Implement multipart uploads with progress, retry of failed parts, cancellation and resume (including a page reload/file re-selection where practical; verify re-selected file identity). Do not read an entire multi-GB file into RAM.
 - Use presigned, short-lived S3-compatible multipart `UploadPart` requests scoped to a server-created upload session and object key; verify current R2 support for the exact signing flow. The backend initiates/completes/aborts the session, validates ownership, reconciles listed parts/ETags and verifies final object size. Do not assume a multipart ETag is a whole-file SHA-256.
 - Configure R2 CORS narrowly for DEV/PROD app origins and necessary methods, request headers and exposed response headers (including ETag for multipart). Browser receives no storage access keys.
@@ -158,24 +156,24 @@ This is a deliberately simple initial format chosen for testing and implementati
 
 ```csv
 Video,Start,End,Players,Note
-H1,00:00:12,00:00:22,P006;P008,"Close the passing lane"
-H1,00:00:30,00:00:45,P010,"Scan before receiving, then turn"
+H1,00:00:12,00:00:22,ab000000-1234-4000-8000-000000000006;ab000000-1234-4000-8000-000000000008,"Close the passing lane"
+H1,00:00:30,00:00:45,ab000000-1234-4000-8000-000000000010,"Scan before receiving, then turn"
 H2,00:00:05,00:00:15,ALL,"Good collective press"
 ```
 
-- `Video`: stable, match-local import key shown in the admin interface (e.g. `H1`, `H2`); it is not a display-order index or mutable title.
+- `Video`: stable, match-local import key shown in the coach interface (e.g. `H1`, `H2`); it is not a display-order index or mutable title.
 - `Start`, `End`: recording-relative `HH:MM:SS` with optional milliseconds (`.mmm`); normalize to integer milliseconds. Validate `0 <= start < end <= duration` using an explicitly documented small tolerance only if necessary for browser media metadata.
-- `Players`: semicolon-separated, stable team-local player codes (shown in roster management), or `ALL` alone for team-wide feedback. Resolve to membership IDs at import. Reject unknown, ambiguous, duplicate (or normalize duplicates consistently), inactive, or cross-team references. Never resolve by ambiguous names or mutable shirt numbers alone.
+- `Players`: semicolon-separated stable player membership UUIDs, or `ALL` alone for category-wide feedback. A future roster export can supply the UUIDs. Finalize the human-friendly workflow in Phase 4. Reject unknown, duplicate (or normalize duplicates consistently), inactive, or out-of-category references.
 - `Note`: non-empty plain text, with a documented reasonable length cap. Support UTF-8, optional BOM, CRLF/LF, quoted fields and embedded commas/newlines using a real CSV parser.
-- Treat `ALL` as a team-wide visibility flag, not a list of every player at import time. Only currently authorized team members can read it. Explicit assignments remain attached to the original membership.
+- Treat `ALL` as a category-wide visibility flag. Only players with current access to the match category can read it, even if their membership was added after import. Explicit assignments remain attached to the original membership.
 
 ### Import UX and behavior
 
-1. Admin selects a match and a CSV file through the app.
-2. Parse and validate all records; display preview, resolved recording/player references and row-specific errors. Provide a sample/template CSV and visible recording/player codes.
-3. Admin confirms import. Repeat authoritative validation on the server. Commit all rows and their assignments atomically (or reject the entire import). Use a bounded file/row limit appropriate to a team and Worker CPU budget; report the limits in the UI and documentation.
+1. Coach selects a match and a CSV file through the app.
+2. Parse and validate all records; display preview, resolved recording/player references and row-specific errors. Provide a sample/template CSV and stable recording keys and exported membership UUIDs.
+3. Coach confirms import. Repeat authoritative validation on the server. Commit all rows and their assignments atomically (or reject the entire import). Use a bounded file/row limit appropriate to a team and Worker CPU budget; report the limits in the UI and documentation.
 4. Guard against repeated submission/network retry creating duplicate notes, e.g. an idempotency key scoped to the match/import. Do not silently overwrite existing notes. Default import behavior: append; replacement, if ever implemented, must be explicit and confirmed.
-5. Admin can create, edit and delete individual notes and assignments manually, without streaming video. Players are read-only.
+5. Coach can create, edit and delete individual notes and assignments manually, without streaming video. Players are read-only.
 
 Do not store the CSV as the live source of truth. Store normalized notes/assignments in PostgreSQL. No need to retain original CSV files in cloud storage after successful import. The CSV parser can do preview work in the browser, but server-side authorization and data validation are mandatory.
 
@@ -189,7 +187,7 @@ The application should be easy to use on a mobile browser and desktop. Prioritiz
 - Team selection only when necessary.
 - Player match library: published matches only, date/opponent/result and available recordings; optionally display assigned note counts, **not** viewed/unviewed counts.
 - Match detail: ordered recording selector, native playback controls, personal note list and timestamp markers.
-- Admin area: roster, matches, upload/import, note management, archive/restore and storage usage.
+- Coach area: roster, matches, upload/import, note management, archive/restore and storage usage.
 
 ### Playback modes
 
@@ -210,7 +208,7 @@ The application should be easy to use on a mobile browser and desktop. Prioritiz
 
 ### Quota and accounting
 
-The free R2 Standard allowance is an account-wide monthly storage/operations allowance, not a hard provider-enforced storage ceiling or a lifetime upload limit. DEV and PROD share it. The aim is to rotate recordings, retaining notes separately; originals must remain backed up locally by the admin.
+The free R2 Standard allowance is an account-wide monthly storage/operations allowance, not a hard provider-enforced storage ceiling or a lifetime upload limit. DEV and PROD share it. The aim is to rotate recordings, retaining notes separately; originals must remain backed up locally by the coach.
 
 - Display used, reserved and available capacity; use actual byte units consistently (decimal GB for provider budget; label GiB explicitly if displayed).
 - Set configurable, conservative per-environment limits whose sum remains below 10 GB, including safety margin. Suggested starting budgets: PROD 9.5 GB, DEV 0.25 GB, 0.25 GB remaining margin. These are policy defaults, not per-team free allowances; adjust explicitly if a recording cannot fit.
@@ -221,21 +219,21 @@ The free R2 Standard allowance is an account-wide monthly storage/operations all
 
 ### Manual and automatic archiving
 
-- Admin can archive a match manually or select a retention period at publication (proposed choices: never, 7, 14 or 30 days; default manual-only unless owner changes it).
+- Coach can archive a match manually or select a retention period at publication (proposed choices: never, 7, 14 or 30 days; default manual-only unless owner changes it).
 - Store an absolute expiry timestamp in UTC. Use a Cloudflare scheduled Worker/Cron Trigger for periodic processing; no separate background server. Make work bounded and retryable.
 - Archiving immediately removes player access and deletes the R2 video objects; keep match, recording identities, original file metadata/checksum, notes and assignments. Mark cleanup failures visibly and retry. Do not release storage accounting until deletion has been confirmed.
-- Archived matches are accessible only to admins. Players must not see archived notes or recordings in lists or direct API requests.
+- Archived matches are accessible only to coaches. Players must not see archived notes or recordings in lists or direct API requests.
 - Permanent match deletion is a separate, explicitly confirmed action that removes its footage and associated records, with recoverable cleanup handling. Do not confuse archive with hard deletion.
 
 ### Restore workflow
 
-1. Admin opens an archived match and selects a specific existing recording to restore (e.g. recording ID 104 / H1).
-2. Admin selects the original local file. Compare original size and SHA-256 digest; name may differ. Calculate digest incrementally in a browser worker or suitable streaming library to avoid buffering the whole file. Show hashing progress when possible.
+1. Coach opens an archived match and selects a specific existing recording to restore (e.g. recording ID 104 / H1).
+2. Coach selects the original local file. Compare original size and SHA-256 digest; name may differ. Calculate digest incrementally in a browser worker or suitable streaming library to avoid buffering the whole file. Show hashing progress when possible.
 3. If the file does not match, reject the restore. V1 does not support replacing a recording with a trimmed, re-encoded or otherwise different file, even if its duration appears identical.
 4. Upload using the standard resumable flow, under a new physical object key or generation. Preserve the original database recording ID, import key, note references and order. Verify completed object metadata before committing availability.
-5. Restore all required recordings; keep the match hidden from players until an admin explicitly republishes it. Set a new retention expiry on republication.
+5. Restore all required recordings; keep the match hidden from players until an coach explicitly republishes it. Set a new retention expiry on republication.
 
-Client-computed hashes are a correctness check for trusted admin workflows, not proof against a malicious uploader. Verify provider-supported checksum semantics before relying on them; where full-object integrity cannot be independently checked within the free architecture, document that limitation instead of pretending it has been verified server-side. Do not hash GB-sized files inside a Worker.
+Client-computed hashes are a correctness check for trusted coach workflows, not proof against a malicious uploader. Verify provider-supported checksum semantics before relying on them; where full-object integrity cannot be independently checked within the free architecture, document that limitation instead of pretending it has been verified server-side. Do not hash GB-sized files inside a Worker.
 
 ## 10. Conceptual database model
 
@@ -245,11 +243,13 @@ Use PostgreSQL with version-controlled migrations, foreign keys, uniqueness/chec
 |---|---|
 | `profiles` | `user_id` (Auth identity), display name, timestamps |
 | `teams` | `id`, name, active status |
-| `team_memberships` | `id`, `team_id`, `user_id`, role, active, player code, optional shirt number; unique team/user and team/player code |
-| `matches` | `id`, `team_id`, opponent, match date, optional metadata, status, published/expiry timestamps |
+| `team_memberships` | Stable `id`, `team_id`, `user_id`, role, active; unique team/user |
+| `categories` | `id`, `team_id`, name unique within the team |
+| `category_memberships` | Team-consistent category and parent membership IDs; active status and optional category display name |
+| `matches` | `id`, `team_id`, `category_id`, opponent, match date, optional metadata, status, published/expiry timestamps |
 | `videos` | `id`, `match_id`, stable import key, title, order, duration_ms, original filename/size/SHA-256, nullable current object key, availability status |
-| `notes` | `id`, `video_id`, start_ms, end_ms, feedback, audience (assigned/team-wide), timestamps |
-| `note_assignments` | `note_id`, `membership_id`; unique pair, team-consistent relation |
+| `notes` | `id`, `video_id`, start_ms, end_ms, feedback, audience (assigned/category-wide), timestamps |
+| `note_assignments` | `note_id`, `membership_id`; unique pair, category membership required when assigning; retain historical references |
 | `upload_sessions` | target recording/team, provider upload ID, object key, reserved bytes, expected digest, session state/expiry, completion metadata |
 
 Small supporting structures for quota reservations/import idempotency/cleanup are allowed where necessary. No viewing-progress table. Future video variants may use a separate `video_assets` table; do not require that feature now.
@@ -258,7 +258,10 @@ Small supporting structures for quota reservations/import idempotency/cleanup ar
 erDiagram
   PROFILES ||--o{ TEAM_MEMBERSHIPS : joins
   TEAMS ||--o{ TEAM_MEMBERSHIPS : has
-  TEAMS ||--o{ MATCHES : owns
+  TEAMS ||--o{ CATEGORIES : owns
+  CATEGORIES ||--o{ CATEGORY_MEMBERSHIPS : assigns
+  TEAM_MEMBERSHIPS ||--o{ CATEGORY_MEMBERSHIPS : joins
+  CATEGORIES ||--o{ MATCHES : contains
   MATCHES ||--o{ VIDEOS : contains
   VIDEOS ||--o{ NOTES : anchors
   NOTES ||--o{ NOTE_ASSIGNMENTS : targets
@@ -266,7 +269,7 @@ erDiagram
   VIDEOS ||--o{ UPLOAD_SESSIONS : uploads
 ```
 
-Keep original recording metadata after deleting its object. Use explicit transactional boundaries for note imports, reservations and state transitions. Database and R2 operations are not one atomic transaction; design compensating/reconciliation behavior. Index common team/match lists and assignment lookups. Preserve notes indefinitely unless an admin explicitly deletes them or their match.
+Keep original recording metadata after deleting its object. Use explicit transactional boundaries for note imports, reservations and state transitions. Database and R2 operations are not one atomic transaction; design compensating/reconciliation behavior. Index common team/match lists and assignment lookups. Preserve notes indefinitely unless an coach explicitly deletes them or their match.
 
 ## 11. REST API and error conventions
 
@@ -275,12 +278,13 @@ Use a documented `/api/v1` namespace and ordinary JSON/HTTP contracts. Example r
 | Resource | Operations |
 |---|---|
 | `/me`, `/teams` | Current profile, authorized memberships/team selection |
-| `/teams/{teamId}/members` | List/administer roster; create/deactivate accounts under scope rules |
+| `/teams/{teamId}/members` | Elevated-coach directory and team role/membership administration |
+| `/teams/{teamId}/categories` | Category management and scoped rosters |
 | `/teams/{teamId}/matches` | List/create/read/edit; publish/archive/restore/delete actions |
 | Match recordings | Add/name/reorder recordings; playback authorization; initiate restoration |
 | Upload sessions | Initiate, sign parts, resume/list parts, complete, abort |
-| Match notes | Authorized list, admin CRUD, CSV preview/commit |
-| Storage | Environment/team usage, reserved capacity, admin cleanup status |
+| Match notes | Authorized list, coach CRUD, CSV preview/commit |
+| Storage | Environment/team usage, reserved capacity, coach cleanup status |
 | Health/version | Minimal deployment identification and health; no secrets |
 
 - Use predictable status codes (`401`, `403`/`404`, `409`, `422`, `429`, appropriate 5xx), structured error codes and request IDs. Return actionable messages without exposing stack traces or secrets to players.
@@ -289,10 +293,10 @@ Use a documented `/api/v1` namespace and ordinary JSON/HTTP contracts. Example r
 
 ## 12. PWA and interface direction
 
-- Mobile-first, clean, practical football-themed design. Desktop admin screens should also be comfortable for uploading files and importing CSVs.
+- Mobile-first, clean, practical football-themed design. Desktop coach screens should also be comfortable for uploading files and importing CSVs.
 - PWA manifest, icons, and installability where supported; safe static-shell caching if a service worker is used. No offline footage downloads or offline private-data support. Never cache signed media URLs, credentials or private API payloads in persistent service-worker caches.
 - Provide clear states for login, no team, empty matches, draft, published, archived, upload progress/hash calculation, validation errors, expired playback links, network interruption, quota full and cleanup failure.
-- No admin video-analysis editor. Basic playback for verification is allowed but not mandatory for administrative workflows.
+- No coach video-analysis editor. Basic playback for verification is allowed but not mandatory for administrative workflows.
 
 ## 13. DEV, PROD and owner setup
 
@@ -309,7 +313,7 @@ Use a documented `/api/v1` namespace and ordinary JSON/HTTP contracts. Example r
 - Deploy DEV automatically from its branch or a suitable preview workflow. Owner manually validates deployed DEV using sample files/CSV. Deploy PROD only after approved merge. Document rollback and database migration compatibility; application rollback alone does not undo data migrations.
 - Do not point DEV at PROD data, credentials or buckets. Keep test files small and explicitly delete them after use. For the large-file proof of concept use a controlled one-off budget/configuration adjustment and clean up afterward; do not silently exceed the total cap.
 - Owner accounts: GitHub, Cloudflare (Workers and R2 with billing activation/payment method as required), Supabase. No Render, VPS, paid domain or app-store account required. Use default HTTPS `workers.dev` URLs initially.
-- Provide a precise setup guide for creating projects/buckets, account-scoped R2 credentials, CORS, Supabase Auth settings, SQL migrations, initial team/admin, GitHub integration, Worker bindings, secrets, cron and deployments. Include `.env.example` or documented names without real values.
+- Provide a precise setup guide for creating projects/buckets, account-scoped R2 credentials, CORS, Supabase Auth settings, SQL migrations, initial team/elevated coach, GitHub integration, Worker bindings, secrets, cron and deployments. Include `.env.example` or documented names without real values.
 - Use least-privilege credentials. Supabase public/publishable config may be exposed as intended; server secret/service-role credentials and R2 signing keys must never be included in frontend assets.
 - Verify provider quotas and current APIs at implementation/deployment time. Planning assumptions: Workers Free has 100,000 dynamic requests/day, 10 ms CPU per invocation and 128 MB memory, with free static asset requests; R2 Standard free usage includes 10 GB-month, 1M Class A/10M Class B requests and no internet egress fee; Supabase Free includes two active projects and 500 MB DB quota per project, with separate bandwidth/auth limits. Free projects may pause after inactivity. These figures are not guaranteed future entitlements.
 - Keep periodic DB exports (including needed Auth/account recovery considerations) and original files under owner control. No paid backup service required; document the manual recovery/export process. Notes are valuable even when footage is deleted.
@@ -327,9 +331,9 @@ Use a documented `/api/v1` namespace and ordinary JSON/HTTP contracts. Example r
 | ID | Acceptance scenario | Expected result |
 |---|---|---|
 | A01 | Login with valid/invalid credentials; change password | Valid access; clear failure; password update works |
-| A02 | Team A player/admin attempts Team B API access by manipulating IDs | Denied, including signing URLs and note import/assignment |
+| A02 | Player or coach manipulates team or category IDs | Cross-team and unauthorized cross-category requests denied, including signing URLs and note import/assignment |
 | A03 | Player requests another player's private note or draft/archived match | Denied; list responses do not leak it |
-| A04 | Admin creates match with two named recordings, then reorders them | Stable IDs/import keys and note references remain unchanged |
+| A04 | Coach creates match with two named recordings, then reorders them | Stable IDs/import keys and note references remain unchanged |
 | A05 | Direct multipart upload with interrupted part and reload/reselection | Progress; only needed parts retransmitted; successful completion and original quality |
 | A06 | Two concurrent upload requests exceed shared environment cap | Transactional reservation prevents overcommit; expired/aborted parts cleaned up |
 | A07 | Valid CSV with multiple players, ALL and quoted text | Normalized data and correct visibility |
@@ -343,8 +347,8 @@ Use a documented `/api/v1` namespace and ordinary JSON/HTTP contracts. Example r
 | A15 | Archive deletion interrupted; retry | No accidental data loss or falsely released quota; eventual cleanup |
 | A16 | Restore exact file with changed filename; try wrong/edited file | Exact digest accepted; mismatch rejected; original IDs/notes unchanged; explicit republish |
 | A17 | Permanently delete match | Explicit confirmation; associated objects and data cleaned up safely |
-| A18 | Admin operates with multiple team memberships | Correct selected team and isolated privileges; no cross-team account takeover |
-| A19 | Deactivate membership | New protected access/URL issuance denied; historical note association preserved |
+| A18 | Coach operates with multiple team and category memberships | Correct selected team and isolated privileges; no cross-team account takeover |
+| A19 | Deactivate a category or team membership | New protected access/URL issuance denied; historical note association preserved |
 | A20 | DEV deployment and smoke test | Real cloud URLs, isolated test data, health/version and safe logs |
 | A21 | Mobile Safari/Chrome and desktop browser playback of supported MP4; unsupported media failure | Usable responsive UI; correct seeks, fullscreen, autoplay fallback and recovery; clear unsupported-media error when detected, no conversion |
 | A22 | Application build/CI from clean checkout | Reproducible build, tests, migrations and deployment guide |
@@ -355,8 +359,8 @@ Run authorization tests for both valid and invalid paths. Mocking R2 alone is no
 
 1. **Foundation:** repo, React/Hono shell, contracts, migrations, CI, DEV/PROD configs, seed fixtures, setup README.
 2. **Vertical video proof of concept:** authenticated team-scoped match/recording, private R2 multipart upload, seekable browser playback, deletion and quota cleanup. Verify actual cloud behavior before expanding. Accounts and initial owner setup may be necessary for this live gate.
-3. **Accounts/teams and admin match management:** enforce access boundaries across all endpoints, multiple recordings, roster, draft/publish.
-4. **Analysis:** CSV fixture/template, preview/validation, import, manual edit/delete, player assignment visibility.
+3. **Accounts and clubs:** establish parent teams, categories, role enforcement and roster management.
+4. **Matches and analysis:** manage category matches, ordered recordings and draft/publication. CSV fixture/template, preview/validation, import, manual edit/delete, player assignment visibility.
 5. **Player playback:** full match, manual/auto highlights, cross-video transitions, URL renewal, mobile/PWA polish.
 6. **Retention/restoration:** quota reconciliation, archive cron, restore with stable IDs/checksum, failure recovery.
 7. **Release:** integration/regression tests, deployment docs, safe logs, DEV validation, PROD readiness report.
@@ -365,13 +369,13 @@ Each milestone must build and have clear tests. No need to build optional featur
 
 ## 17. Decisions made for implementation vs. open items
 
-The user explicitly confirmed multiple recordings, both highlight modes, no viewing tracking, admin-only archived matches, read-only player feedback, manual and automatic retention, app-based direct upload, stable recording identity/checksum restoration, team membership modeling, Hono/Cloudflare/Supabase, and cloud-first development. The user also confirmed a compatible-format-only V1: the admin supplies prepared footage, with no conversion feature in the app or local tool at this stage.
+The user explicitly confirmed multiple recordings, both highlight modes, no viewing tracking, archived matches visible only to authorized coaches, read-only player feedback, manual and automatic retention, app-based direct upload, stable recording identity/checksum restoration, team membership modeling, Hono/Cloudflare/Supabase, and cloud-first development. The user also confirmed a compatible-format-only V1: the coach supplies prepared footage, with no conversion feature in the app or local tool at this stage.
 
 The following are practical implementation defaults selected to remove ambiguity, not independently approved product requirements:
 
-- Working app name and visual theme; stable match-local recording keys and team-local player codes; sample CSV header/format.
-- Email/password with admin provisioning and owner-managed shared-account recovery; no username-only login in this baseline.
-- `ALL` means currently authorized team-wide audience; notes are file-relative, one recording per note; append import with retry deduplication.
+- Working app name and visual theme; stable match-local recording keys and player membership UUIDs; sample CSV header/format.
+- Email/password with coach provisioning and owner-managed shared-account recovery; no username-only login in this baseline.
+- `ALL` means currently authorized match-category audience; notes are file-relative, one recording per note; append import with retry deduplication.
 - Retention options never/7/14/30 days, manual-only default; restore all needed recordings and explicitly republish.
 - Conservative DEV/PROD byte budgets, standard API version prefix, branch names, and exact database/API details.
 
