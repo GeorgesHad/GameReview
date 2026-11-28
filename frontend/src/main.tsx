@@ -1,16 +1,24 @@
 import { lazy, StrictMode, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
+import { applicationEnabled } from './application/config';
 import { App } from './pages/App';
 import { videoLabEnabled } from './video-poc/config';
 import './styles.css';
 
 const root = document.getElementById('root');
 if (!root) throw new Error('Application mount point is missing.');
-const VideoLab = videoLabEnabled && window.location.pathname.replace(/\/$/, '') === '/video-poc'
+const path = window.location.pathname.replace(/\/$/, '');
+const appPath = path === '/app' || path.startsWith('/app/');
+const Application = applicationEnabled && appPath ? lazy(() => import('./application/Application')) : null;
+const VideoLab = videoLabEnabled && path === '/video-poc'
   ? lazy(() => import('./video-poc/VideoLab')) : null;
 
 createRoot(root).render(
   <StrictMode>
-    {VideoLab ? <Suspense fallback={<p className="p-8" role="status">Opening the video lab…</p>}><VideoLab /></Suspense> : <App />}
+    <Suspense fallback={<p className="p-8" role="status">Loading…</p>}>
+      {Application ? <Application /> : VideoLab ? <VideoLab /> : appPath ? (
+        <main className="mx-auto max-w-lg space-y-4 p-8"><h1 className="text-xl font-semibold">Team sign-in is unavailable</h1><a className="lab-link" href="/">Return home</a></main>
+      ) : <App />}
+    </Suspense>
   </StrictMode>,
 );

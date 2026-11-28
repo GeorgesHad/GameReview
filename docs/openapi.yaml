@@ -30,6 +30,106 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /api/v1/me:
+    get:
+      operationId: getAccount
+      summary: Get the verified identity and active team memberships
+      security: [{ AppBearer: [] }]
+      responses:
+        '200':
+          description: The signed-in account and active roles. The response is not cached.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Account' }
+        default: { $ref: '#/components/responses/AccountError' }
+  /api/v1/teams/{teamId}/members:
+    parameters: [{ $ref: '#/components/parameters/TeamId' }]
+    get:
+      operationId: listTeamMembers
+      summary: List active and inactive roster memberships as an active team admin
+      security: [{ AppBearer: [] }]
+      parameters:
+        - in: query
+          name: after
+          schema: { type: string, format: uuid }
+          description: Cursor from the previous response. Returns up to 50 members.
+      responses:
+        '200':
+          description: Team-local roster page and optional next cursor.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [members, next]
+                properties:
+                  members: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/Member' } }
+                  next: { type: [string, 'null'], format: uuid }
+        default: { $ref: '#/components/responses/AccountError' }
+    post:
+      operationId: createPlayer
+      summary: Create a confirmed Supabase account and an active player membership
+      security: [{ AppBearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreatePlayer' }
+      responses:
+        '201': { $ref: '#/components/responses/CreatedMembership' }
+        default: { $ref: '#/components/responses/AccountError' }
+  /api/v1/teams/{teamId}/members/link:
+    parameters: [{ $ref: '#/components/parameters/TeamId' }]
+    post:
+      operationId: linkExistingPlayer
+      summary: Add an owner-approved existing Auth identity as a player
+      security: [{ AppBearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LinkPlayer' }
+      responses:
+        '201': { $ref: '#/components/responses/CreatedMembership' }
+        default: { $ref: '#/components/responses/AccountError' }
+  /api/v1/teams/{teamId}/members/{memberId}:
+    parameters:
+      - $ref: '#/components/parameters/TeamId'
+      - $ref: '#/components/parameters/MemberId'
+    patch:
+      operationId: updateTeamMember
+      summary: Update the roster name, shirt number, role or active status
+      description: A player needs a stable team-local code. The last active team admin cannot be demoted or deactivated.
+      security: [{ AppBearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MemberUpdate' }
+      responses:
+        '204': { description: Membership saved. }
+        default: { $ref: '#/components/responses/AccountError' }
+  /api/v1/teams/{teamId}/members/{memberId}/reset-password:
+    parameters:
+      - $ref: '#/components/parameters/TeamId'
+      - $ref: '#/components/parameters/MemberId'
+    post:
+      operationId: adminResetPlayerPassword
+      summary: Reset an active single-team player account created for this team
+      description: Existing linked users, admins and users with another membership require their own password change or owner recovery.
+      security: [{ AppBearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [password]
+              properties:
+                password: { $ref: '#/components/schemas/AccountPassword' }
+      responses:
+        '204': { description: Password changed with Supabase Auth. }
+        default: { $ref: '#/components/responses/AccountError' }
   /api/v1/video-poc/recordings:
     get:
       operationId: listDevRecordings
@@ -124,18 +224,47 @@ paths:
         default: { $ref: '#/components/responses/DevError' }
 components:
   securitySchemes:
+    AppBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Verified Supabase password session for this environment. Roster routes require a current active team admin.
     DevBearer:
       type: http
       scheme: bearer
       bearerFormat: JWT
       description: A DEV Supabase access token for an active admin on the configured team.
   parameters:
+    TeamId:
+      in: path
+      name: teamId
+      required: true
+      schema: { type: string, format: uuid }
+    MemberId:
+      in: path
+      name: memberId
+      required: true
+      schema: { type: string, format: uuid }
     DevRecordingId:
       in: path
       name: id
       required: true
       schema: { type: string, format: uuid }
   responses:
+    AccountError:
+      description: Invalid session, unauthorized team or operation, invalid input, conflict, or unavailable dependency.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    CreatedMembership:
+      description: Player membership created.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [id]
+            properties:
+              id: { type: string, format: uuid }
     DevRecording:
       description: Recording metadata without provider IDs, object keys or credentials.
       content:
@@ -157,6 +286,65 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
   schemas:
+    Account:
+      type: object
+      required: [userId, displayName, teams]
+      properties:
+        userId: { type: string, format: uuid }
+        displayName: { type: [string, 'null'] }
+        teams:
+          type: array
+          items:
+            type: object
+            required: [id, name, role]
+            properties:
+              id: { type: string, format: uuid }
+              name: { type: string }
+              role: { type: string, enum: [admin, player] }
+    AccountPassword:
+      type: string
+      format: password
+      writeOnly: true
+      minLength: 8
+      maxLength: 72
+      description: Maximum 72 UTF-8 bytes. Supabase may enforce additional project password rules.
+    CreatePlayer:
+      type: object
+      additionalProperties: false
+      required: [displayName, playerCode, shirtNumber, email, password]
+      properties:
+        displayName: { type: string, minLength: 1, maxLength: 120 }
+        playerCode: { type: string, pattern: '^(?!ALL$)[A-Z0-9_-]{1,32}$' }
+        shirtNumber: { type: [integer, 'null'], minimum: 0, maximum: 999 }
+        email: { type: string, format: email, maxLength: 254 }
+        password: { $ref: '#/components/schemas/AccountPassword' }
+    LinkPlayer:
+      type: object
+      additionalProperties: false
+      required: [displayName, playerCode, shirtNumber, userId]
+      properties:
+        displayName: { type: string, minLength: 1, maxLength: 120 }
+        playerCode: { type: string, pattern: '^(?!ALL$)[A-Z0-9_-]{1,32}$' }
+        shirtNumber: { type: [integer, 'null'], minimum: 0, maximum: 999 }
+        userId: { type: string, format: uuid }
+    MemberUpdate:
+      type: object
+      required: [displayName, playerCode, shirtNumber, role, active]
+      properties:
+        displayName: { type: string, minLength: 1, maxLength: 120 }
+        playerCode: { type: [string, 'null'], pattern: '^(?!ALL$)[A-Z0-9_-]{1,32}$' }
+        shirtNumber: { type: [integer, 'null'], minimum: 0, maximum: 999 }
+        role: { type: string, enum: [admin, player] }
+        active: { type: boolean }
+    Member:
+      allOf:
+        - $ref: '#/components/schemas/MemberUpdate'
+        - type: object
+          required: [id, userId, canResetPassword]
+          properties:
+            id: { type: string, format: uuid }
+            userId: { type: string, format: uuid }
+            canResetPassword: { type: boolean }
     DevRecordingInput:
       type: object
       required: [id, name, size, durationMs, sha256]

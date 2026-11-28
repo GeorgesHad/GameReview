@@ -378,3 +378,11 @@ The following are practical implementation defaults selected to remove ambiguity
 Remaining implementation checks: current provider limits, supported presigned multipart/checksum semantics, actual Worker CPU usage, Supabase Auth provisioning configuration, media/browser compatibility, and real cloud validation. Future local note generation, format conversion (in the app or local tool), and lower-quality video workflows are intentionally unresolved and excluded from mandatory V1.
 
 **Final instruction:** Build the agreed product without broadening its scope. Prefer a smaller working, tested implementation over speculative features. Provide a clear summary of completed work, tests actually executed, unresolved issues, and owner setup/deployment actions.
+
+## 18. Phase 5 player playback additions
+
+- Support zoom and pan in the video viewport. Use mouse-wheel zoom and click-and-drag panning on desktop, and pinch-to-zoom and touch panning on mobile.
+- Provide controls to reset zoom and change playback speed.
+- Apply zoom and pan in the browser. These controls must not increase video bandwidth or storage usage.
+- Opening personal notes must not initialize a video source or download footage.
+- Use HTTP Range Requests for highlight playback and minimize unnecessary buffering. Verify actual transfer sizes on large recordings, including seeks beyond buffered regions and transitions between highlights.
