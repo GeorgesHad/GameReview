@@ -5,8 +5,12 @@ import { R2Failure } from './r2-diagnostics';
 import type { R2Object, R2Part, R2VideoStore } from './r2';
 import type { VideoRepository, VideoRow } from './supabase';
 
-type Repository = Pick<VideoRepository, 'list' | 'usage' | 'get' | 'reserve' | 'claim' | 'change' | 'remove'>;
+type Repository = Pick<VideoRepository, 'get' | 'reserve' | 'claim' | 'change' | 'remove'> & Partial<Pick<VideoRepository, 'list' | 'usage'>>;
 type Storage = Pick<R2VideoStore, 'start' | 'parts' | 'signPart' | 'head' | 'complete' | 'signPlayback' | 'abort' | 'abortUnknown' | 'delete'>;
+
+function storageKey(row: VideoRow) {
+  return row.object_key ?? row.id;
+}
 
 function metadata(row: VideoRow): Recording {
   return {
@@ -33,9 +37,10 @@ function verifiedParts(row: VideoRow, parts: R2Part[]) {
 }
 
 export class VideoService {
-  constructor(private readonly db: Repository, private readonly storage: Storage, private readonly limit: number) {}
+  constructor(private readonly db: Repository, private readonly storage: Storage, private readonly limit: number, private readonly quotaMessage = 'The DEV storage budget or recording limit is full. Delete test recordings and retry.') {}
 
   async list(): Promise<VideoLibrary> {
+    if (!this.db.list || !this.db.usage) throw new Error('Video library is unavailable for this repository');
     const [recordings, usedBytes] = await Promise.all([this.db.list(), this.db.usage()]);
     return { recordings: recordings.map(metadata), usedBytes, limitBytes: this.limit };
   }
@@ -44,13 +49,13 @@ export class VideoService {
     const reservation = await this.db.reserve(recording);
     if (reservation.result === 'forbidden') throw new VideoError(403, 'ADMIN_REQUIRED', 'Active DEV admin membership is required.');
     if (reservation.result === 'conflict') throw new VideoError(409, 'RECORDING_CONFLICT', 'This upload ID belongs to a different recording.');
-    if (reservation.result === 'quota') throw new VideoError(409, 'QUOTA_EXCEEDED', 'The DEV storage budget or recording limit is full. Delete test recordings and retry.');
+    if (reservation.result === 'quota') throw new VideoError(409, 'QUOTA_EXCEEDED', this.quotaMessage);
     if (!('row' in reservation)) throw new Error('Unexpected reservation result');
     if (reservation.result === 'existing') return metadata(reservation.row);
 
     let providerId: string;
     try {
-      providerId = await this.storage.start(recording.id);
+      providerId = await this.storage.start(storageKey(reservation.row));
     } catch (error) {
       // An ambiguous create keeps its lease and reservation until R2 cleanup.
       if (error instanceof R2Failure && error.startRejected) {
@@ -70,7 +75,7 @@ export class VideoService {
 
   async listParts(id: string) {
     const row = await this.uploading(id);
-    const parts = await this.storage.parts(id, uploadId(row));
+    const parts = await this.storage.parts(storageKey(row), uploadId(row));
     return { completed: verifiedParts(row, parts).map((part) => part.number) };
   }
 
@@ -79,7 +84,7 @@ export class VideoService {
     const bytes = sizeOfPart(row.size_bytes, number);
     if (!Number.isSafeInteger(number) || number < 1 || !bytes) throw new VideoError(422, 'INVALID_PART', 'The part number is outside this recording.');
     const expiresIn = Math.max(1, Math.min(900, Math.floor((Date.parse(row.expires_at) - Date.now()) / 1000)));
-    return this.storage.signPart(id, uploadId(row), number, bytes, expiresIn);
+    return this.storage.signPart(storageKey(row), uploadId(row), number, bytes, expiresIn);
   }
 
   async complete(id: string) {
@@ -91,21 +96,22 @@ export class VideoService {
     const claimed = await this.db.claim(row, 'completing');
     if (!claimed) throw busy();
 
-    let object = await this.storage.head(id);
+    const key = storageKey(claimed);
+    let object = await this.storage.head(key);
     if (!object) {
       if (expired(claimed)) {
         await this.db.change(claimed, { status: 'uploading', busy_until: null });
         throw this.expiredError();
       }
-      const parts = await this.storage.parts(id, uploadId(claimed));
+      const parts = await this.storage.parts(key, uploadId(claimed));
       const usable = verifiedParts(claimed, parts);
       if (parts.length !== Math.ceil(claimed.size_bytes / partBytes) || usable.length !== parts.length ||
           !usable.every((part, index) => part.number === index + 1)) {
         await this.db.change(claimed, { status: 'uploading', busy_until: null });
         throw new VideoError(409, 'PARTS_INCOMPLETE', 'R2 does not have every part at the expected size. Reselect the original file and resume.');
       }
-      await this.storage.complete(id, uploadId(claimed), usable);
-      object = await this.storage.head(id);
+      await this.storage.complete(key, uploadId(claimed), usable);
+      object = await this.storage.head(key);
     }
     return this.finish(claimed, object);
   }
@@ -113,7 +119,7 @@ export class VideoService {
   async playback(id: string) {
     const row = await this.requireRow(id);
     if (row.status !== 'ready') throw new VideoError(409, 'NOT_PLAYABLE', 'Complete the upload before requesting playback.');
-    return this.storage.signPlayback(id);
+    return this.storage.signPlayback(storageKey(row));
   }
 
   async delete(id: string) {
@@ -121,13 +127,14 @@ export class VideoService {
     if (!row) return;
     const claimed = await this.db.claim(row, 'deleting');
     if (!claimed) throw busy();
+    const key = storageKey(claimed);
     try {
       if (row.status !== 'ready') {
-        if (claimed.upload_id) await this.storage.abort(id, claimed.upload_id);
-        else await this.storage.abortUnknown(id);
+        if (claimed.upload_id) await this.storage.abort(key, claimed.upload_id);
+        else await this.storage.abortUnknown(key);
       }
-      await this.storage.delete(id);
-      if (await this.storage.head(id)) throw new VideoError(502, 'DELETE_UNCONFIRMED', 'R2 still reports the recording. Retry deletion.');
+      await this.storage.delete(key);
+      if (await this.storage.head(key)) throw new VideoError(502, 'DELETE_UNCONFIRMED', 'R2 still reports the recording. Retry deletion.');
     } catch (error) {
       await this.db.change(claimed, { busy_until: null });
       throw error;

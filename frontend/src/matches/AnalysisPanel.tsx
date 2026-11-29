@@ -1,0 +1,178 @@
+import { useEffect, useState } from 'react';
+import type { FormEvent } from 'react';
+import { parseTimestamp, timestamp } from '../../../shared/contracts/matches';
+import type { MatchDetail, Note, Page, Player } from '../../../shared/contracts/matches';
+import { applicationApi } from '../application/api';
+import { send } from './api';
+import { CsvPanel } from './CsvPanel';
+
+export function AnalysisPanel({ path, match, staff, refresh }: {
+  path: string; match: MatchDetail; staff: boolean; refresh: () => void;
+}) {
+  const base = `${path}/notes`;
+  const recordings = match.recordings.filter((item) => item.status !== 'deleting');
+  const [players, setPlayers] = useState<Player[]>([]);
+  const [page, setPage] = useState<Page<Note>>();
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+  const [filter, setFilter] = useState('');
+  const [revision, setRevision] = useState(0);
+  const [editing, setEditing] = useState<Note | 'new'>();
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!staff) return;
+    const controller = new AbortController();
+    void applicationApi<Player[]>(`${path}/players`, { signal: controller.signal }).then(setPlayers)
+      .catch((cause: Error) => { if (!controller.signal.aborted) setError(cause.message); });
+    return () => controller.abort();
+  }, [path, staff]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void applicationApi<Page<Note>>(`${base}?${filter}`, { signal: controller.signal }).then(setPage)
+      .catch((cause: Error) => { if (!controller.signal.aborted) setError(cause.message); });
+    return () => controller.abort();
+  }, [base, filter, revision]);
+
+  function saved(message: string) {
+    setMessage(message);
+    setRevision((value) => value + 1);
+    refresh();
+  }
+
+  function filters(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const params = new URLSearchParams();
+    for (const [name, value] of new FormData(event.currentTarget)) {
+      if (typeof value === 'string' && value.trim()) params.set(name, value.trim());
+    }
+    const at = params.get('at');
+    if (at && parseTimestamp(at) === null) { setError('Use HH:MM:SS or HH:MM:SS.mmm.'); return; }
+    setError('');
+    if (params.toString() !== filter) setPage(undefined);
+    setFilter(params.toString());
+  }
+
+  async function next(after: string) {
+    setBusy(true);
+    try {
+      const result = await applicationApi<Page<Note>>(`${base}?${filter}&after=${after}`);
+      setPage((current) => ({ items: [...(current?.items ?? []), ...result.items], next: result.next }));
+    } catch (cause) { setError((cause as Error).message); }
+    finally { setBusy(false); }
+  }
+
+  async function remove(note: Note) {
+    if (!window.confirm('Permanently delete this analysis note?')) return;
+    setBusy(true);
+    setError('');
+    try { await send(`${base}/${note.id}`, 'DELETE'); setEditing(undefined); saved('Note deleted.'); }
+    catch (cause) { setError((cause as Error).message); }
+    finally { setBusy(false); }
+  }
+
+  return <section className="lab-panel space-y-4">
+    <h2 className="text-xl font-semibold">Analysis notes</h2>
+    {staff && <div className="flex flex-wrap gap-3">
+      <button className="lab-button lab-primary" disabled={!recordings.length || busy} onClick={() => setEditing('new')}>Add note</button>
+    </div>}
+    {error && <p className="lab-error" role="alert">{error}</p>}
+    {message && <p role="status">{message}</p>}
+    {staff && editing && <NoteForm key={editing === 'new' ? 'new' : editing.id} path={base} players={players} recordings={recordings}
+      note={editing === 'new' ? undefined : editing} close={() => setEditing(undefined)} saved={() => { setEditing(undefined); saved('Note saved.'); }} />}
+    <form onSubmit={filters} className="flex flex-wrap items-end gap-3">
+      <label className="lab-label">Filter by recording<select name="recording" className="lab-input">
+        <option value="">All recordings</option>{recordings.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}
+      </select></label>
+      {staff && <label className="lab-label">Filter by player<select name="player" className="lab-input">
+        <option value="">All players</option>{players.map((player) => <option key={player.id} value={player.id}>{player.name}{player.username && ` (@${player.username})`}</option>)}
+      </select></label>}
+      <label className="lab-label">At timestamp<input name="at" className="lab-input" placeholder="HH:MM:SS" maxLength={12} /></label>
+      <button className="lab-button" disabled={busy}>Filter notes</button>
+    </form>
+    {!page ? !error && <p role="status">Loading notes…</p> : page.items.length ? <ul className="divide-y divide-white/15">
+      {page.items.map((note) => <li key={note.id} className="space-y-2 break-words py-3">
+        <p className="font-semibold">{recordings.find((item) => item.id === note.recording)?.title ?? 'Recording'} · {timestamp(note.startMs)} – {timestamp(note.endMs)}</p>
+        <p className="text-sm text-[#b9c7bc]">{note.audience === 'category' ? 'All category players' : staff ? note.players.map((player) => player.name).join(', ') : 'Assigned to you'}</p>
+        <p className="whitespace-pre-wrap">{note.text}</p>
+        {staff && <div className="flex gap-2">
+          <button className="lab-button" disabled={busy} onClick={() => setEditing(note)}>Edit note</button>
+          <button className="lab-button" disabled={busy} onClick={() => void remove(note)}>Delete note</button>
+        </div>}
+      </li>)}
+    </ul> : <p>No analysis notes match this view.</p>}
+    {page?.next && <button className="lab-button" disabled={busy} onClick={() => void next(page.next!)}>More notes</button>}
+    {staff && <CsvPanel path={`${path}/csv`} imported={saved} />}
+  </section>;
+}
+
+function NoteForm({ path, players, recordings, note, close, saved }: {
+  path: string; players: Player[]; recordings: MatchDetail['recordings']; note: Note | undefined; close: () => void; saved: () => void;
+}) {
+  const [all, setAll] = useState(note?.audience === 'category' || !note);
+  const [selected, setSelected] = useState(() => new Set(note?.players.map((player) => player.id)));
+  const [search, setSearch] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const term = search.trim().toLowerCase();
+  const options = players.filter((player) => selected.has(player.id) || `${player.name} ${player.username ?? ''}`.toLowerCase().includes(term));
+  const departed = note?.players.filter((player) => selected.has(player.id) && !players.some((active) => active.id === player.id)) ?? [];
+
+  function toggle(player: string) {
+    setSelected((previous) => {
+      const next = new Set(previous);
+      if (next.has(player)) next.delete(player);
+      else next.add(player);
+      return next;
+    });
+  }
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    const startMs = parseTimestamp(String(data.get('start')).trim());
+    const endMs = parseTimestamp(String(data.get('end')).trim());
+    if (startMs === null || endMs === null || endMs <= startMs) { setError('End must be later than Start. Use HH:MM:SS or HH:MM:SS.mmm.'); return; }
+    if (!all && !selected.size) { setError('Select at least one active player or choose the category-wide audience.'); return; }
+    setBusy(true);
+    setError('');
+    try {
+      await send(note ? `${path}/${note.id}` : path, note ? 'PATCH' : 'POST', {
+        recording: data.get('recording'), startMs, endMs, audience: all ? 'category' : 'assigned',
+        players: all ? [] : [...selected], text: String(data.get('text')).trim(),
+      });
+      saved();
+    } catch (cause) { setError((cause as Error).message); }
+    finally { setBusy(false); }
+  }
+
+  return <form className="space-y-3 rounded-lg border border-white/20 p-4" onSubmit={(event) => void save(event)}>
+    <h3 className="font-semibold">{note ? 'Edit analysis note' : 'New analysis note'}</h3>
+    <label className="lab-label">Recording<select className="lab-input" name="recording" defaultValue={note?.recording} required>
+      {recordings.map((item) => <option key={item.id} value={item.id}>{item.title} ({timestamp(item.durationMs)})</option>)}
+    </select></label>
+    <div className="flex flex-wrap gap-3">
+      <label className="lab-label">Start<input className="lab-input" name="start" placeholder="HH:MM:SS" defaultValue={note && timestamp(note.startMs)} maxLength={12} required /></label>
+      <label className="lab-label">End<input className="lab-input" name="end" placeholder="HH:MM:SS" defaultValue={note && timestamp(note.endMs)} maxLength={12} required /></label>
+    </div>
+    <label className="flex items-center gap-2"><input type="checkbox" checked={all} onChange={(event) => setAll(event.target.checked)} />All players in this category</label>
+    {!all && <fieldset className="space-y-2">
+      <legend className="font-semibold">Assigned players</legend>
+      <label className="lab-label">Search players<input className="lab-input" value={search} onChange={(event) => setSearch(event.target.value)} /></label>
+      <div className="max-h-48 space-y-2 overflow-auto">
+        {!options.length && !departed.length && <p>No matching players.</p>}
+        {options.map((player) => <label key={player.id} className="flex items-center gap-2">
+          <input type="checkbox" checked={selected.has(player.id)} onChange={() => toggle(player.id)} />{player.name}{player.username && ` (@${player.username})`}
+        </label>)}
+        {departed.map((player) => <label key={player.id} className="flex items-center gap-2">
+          <input type="checkbox" checked onChange={() => toggle(player.id)} />{player.name} (inactive in this category, remove to save)
+        </label>)}
+      </div>
+    </fieldset>}
+    <label className="lab-label">Feedback<textarea className="lab-input" name="text" maxLength={4000} rows={4} defaultValue={note?.text} required /></label>
+    <div className="flex gap-2"><button className="lab-button lab-primary" disabled={busy}>{busy ? 'Saving…' : 'Save note'}</button>
+      <button className="lab-button" type="button" disabled={busy} onClick={close}>Cancel</button></div>
+    {error && <p className="lab-error" role="alert">{error}</p>}
+  </form>;
+}

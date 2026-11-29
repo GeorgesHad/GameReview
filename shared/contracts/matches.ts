@@ -1,0 +1,59 @@
+import { z } from 'zod/mini';
+import { entityId } from './accounts';
+import { newRecording } from './video-poc';
+import type { Recording } from './video-poc';
+
+const text = (max: number) => z.string().check(z.trim(), z.minLength(1), z.maxLength(max), z.refine((value) => !value.includes('\0')));
+export const recordingTitle = text(160);
+export const matchInput = z.strictObject({
+  opponent: text(160),
+  date: z.iso.date().check(z.refine((date) => !date.startsWith('0000-'))),
+  competition: z.nullable(text(160)),
+  result: z.nullable(text(80)),
+  venue: z.nullable(z.enum(['home', 'away', 'neutral'])),
+});
+export const recordingInput = z.strictObject({ ...newRecording.shape, title: recordingTitle });
+export const orderInput = z.strictObject({ ids: z.array(entityId).check(z.maxLength(24)) });
+export const maxCsvBytes = 32_768;
+export const maxImportRows = 50;
+export const maxImportRecipients = 20;
+export const noteInput = z.strictObject({
+  recording: entityId,
+  startMs: z.int().check(z.minimum(0), z.maximum(86_400_000)),
+  endMs: z.int().check(z.minimum(0), z.maximum(86_400_000)),
+  audience: z.enum(['assigned', 'category']),
+  players: z.array(entityId),
+  text: text(4000),
+});
+export const csvPreviewInput = z.strictObject({ csv: z.string().check(z.minLength(1), z.maxLength(maxCsvBytes)) });
+export const csvImportInput = z.strictObject({ ...csvPreviewInput.shape, importId: entityId });
+
+export type MatchMetadata = z.infer<typeof matchInput>;
+export type MatchSummary = MatchMetadata & { id: string; status: 'draft' | 'published' | 'archived'; deleting: boolean };
+export type StorageTotals = { used: number; reserved: number; limit: number };
+export type MatchRecording = Omit<Recording, 'status'> & {
+  status: Recording['status'] | 'archived'; importKey: string; title: string; order: number; noteCount?: number;
+};
+export type MatchDetail = MatchSummary & { recordings: MatchRecording[]; storage?: StorageTotals };
+export type Player = { id: string; name: string; username: string | null };
+export type NoteInput = z.infer<typeof noteInput>;
+export type Note = Omit<NoteInput, 'players'> & { id: string; players: Pick<Player, 'id' | 'name'>[] };
+export type ImportRow = {
+  row: number; recording: string | null; recordingTitle: string | null; reference: string;
+  startMs: number | null; endMs: number | null; audience: NoteInput['audience'];
+  players: Note['players']; text: string; errors: string[];
+};
+export type ImportPreview = { valid: boolean; rows: ImportRow[]; error?: string };
+export type ImportResult = ImportPreview | { imported: number; replayed: boolean };
+export type Page<T> = { items: T[]; next: string | null };
+
+export function parseTimestamp(input: string): number | null {
+  if (!/^\d{2}:[0-5]\d:[0-5]\d(?:\.\d{1,3})?$/.test(input)) return null;
+  const [hours, minutes, seconds] = input.split(':').map(Number);
+  return Math.round(((hours ?? 0) * 3600 + (minutes ?? 0) * 60 + (seconds ?? 0)) * 1000);
+}
+
+export function timestamp(ms: number) {
+  const segments = [Math.floor(ms / 3_600_000), Math.floor(ms / 60_000) % 60, Math.floor(ms / 1000) % 60];
+  return segments.map((part) => String(part).padStart(2, '0')).join(':') + (ms % 1000 ? `.${String(ms % 1000).padStart(3, '0')}` : '');
+}

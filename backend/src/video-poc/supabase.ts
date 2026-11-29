@@ -13,9 +13,10 @@ export type VideoRow = {
   expires_at: string;
   busy_until: string | null;
   upload_id: string | null;
+  object_key?: string | null;
 };
 
-type Reservation = { result: 'created' | 'existing'; row: VideoRow } | { result: 'forbidden' | 'conflict' | 'quota' };
+export type Reservation = { result: 'created' | 'existing'; row: VideoRow } | { result: 'forbidden' | 'conflict' | 'quota' };
 const rows = 'video_poc_recordings';
 const columns = 'id,filename,size_bytes,duration_ms,sha256,status,expires_at,busy_until,upload_id';
 

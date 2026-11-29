@@ -3,6 +3,7 @@ import { requestId } from 'hono/request-id';
 import { healthPath } from '../../shared/contracts/health';
 import { videoPocPath } from '../../shared/contracts/video-poc';
 import { accountRoutes } from './accounts/routes';
+import { matchRoutes } from './matches/routes';
 import { ApiError } from './error';
 import { health } from './routes/health';
 import type { AppEnv } from './types';
@@ -33,6 +34,7 @@ app.use(async (context, next) => {
 app.get(healthPath, (context) => context.json(health(context.env.APP_ENV, context.env.WORKER_VERSION)));
 app.route(videoPocPath, videoRoutes);
 app.route('/api/v1', accountRoutes);
+app.route('/api/v1', matchRoutes);
 
 app.notFound((context) => context.json({
   error: { code: 'NOT_FOUND', message: 'API route not found.', requestId: context.get('requestId') },

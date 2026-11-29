@@ -3,6 +3,7 @@ import type { FormEvent } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { minimumPasswordLength, password } from '../../../shared/contracts/accounts';
 import type { Account } from '../../../shared/contracts/accounts';
+import { MatchWorkspace } from '../matches/MatchWorkspace';
 import { videoLabEnabled } from '../video-poc/config';
 import { appAuth, applicationApi, signOut } from './api';
 import { signInWithUsername } from './username-login';
@@ -84,7 +85,7 @@ function Workspace() {
   const category = team?.categories.find((item) => item.id === selectedCategory) ?? team?.categories[0];
   const coach = team?.role === 'coach' || team?.role === 'admin';
   const admin = team?.role === 'admin';
-  const nav = [{ path: overview, label: 'Overview' }, { path: '/app/password', label: 'Account' }];
+  const nav = [{ path: overview, label: 'Matches' }, { path: '/app/password', label: 'Account' }];
   if (coach && category) nav.splice(1, 0, { path: '/app/members', label: 'Category roster' });
   if (admin) nav.splice(-1, 0, { path: '/app/directory', label: 'Team directory' }, { path: '/app/categories', label: 'Categories' });
   const selectCategory = (id: string) => { setSelectedCategory(id); window.sessionStorage.setItem(categoryKey, id); };
@@ -117,6 +118,8 @@ function Workspace() {
         : currentPage === '/app/members' && team && coach && category ? <TeamRoster key={category.id} team={team} category={category} userId={account.userId} />
         : currentPage === '/app/directory' && team && admin ? <TeamRoster key={team.id} team={team} userId={account.userId} />
         : currentPage === '/app/categories' && team && admin ? <CategorySettings key={team.id} team={team} refreshed={(id) => { if (id) selectCategory(id); refresh(); }} />
+        : category && team && (currentPage === overview || currentPage.startsWith('/app/matches/'))
+          ? <MatchWorkspace key={`${category.id}:${team.role}`} base={`/teams/${team.id}/categories/${category.id}/matches`} staff={coach} matchId={currentPage.split('/')[3]} />
         : <section className="lab-panel space-y-2">
           <h2 className="text-xl font-semibold">{category ? coach ? 'Matches' : 'Match review' : team ? 'No assigned category' : 'No active team'}</h2>
           <p className="text-sm text-[#b9c7bc]">{category ? coach ? 'Match management will appear here.' : 'Published match reviews will appear here.'

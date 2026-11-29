@@ -1,6 +1,6 @@
 # Football Match Review
 
-Football Match Review is a private match review app for coaches and players. The React shell displays `GET /api/v1/health` and the deployed Git revision. The DEV video lab is an isolated test interface for private upload, seeking and deletion. Match management and player workflows follow in later phases.
+Football Match Review is a private match review app for coaches and players. Coaches use `/app` to manage category matches, upload original footage, and append or edit timestamped analysis. Players can browse published matches and their visible notes. The DEV video lab remains available for upload, seeking and deletion checks.
 
 The approved [requirements](football_review_implementation_requirements.md), [architecture](ARCHITECTURE.md), [roadmap](PROGRESS.md) and [OpenAPI contract](docs/openapi.yaml) describe the scope and what each phase can verify.
 
@@ -83,7 +83,7 @@ The Phase 1 DEV Worker and deployment smoke test have passed. The following setu
    | Text | `R2_BUCKET_NAME` | Exact private DEV bucket name |
    | Secret | `R2_ACCESS_KEY_ID` | Access key ID from the bucket-scoped R2 credential |
    | Secret | `R2_SECRET_ACCESS_KEY` | Secret access key from the same credential |
-   | Text, optional | `VIDEO_POC_LIMIT_BYTES` | Total DEV lab budget in decimal bytes. Defaults to `250000000`. |
+   | Text, optional | `VIDEO_POC_LIMIT_BYTES` | Combined DEV match and lab budget in decimal bytes. Defaults to `250000000`. |
 
    Save and deploy the Worker settings. Keep the bucket and configured team fixed while recordings or reservations remain. Use the standard account S3 endpoint (`https://<account-id>.r2.cloudflarestorage.com`) for this proof of concept, which assumes a bucket outside a jurisdiction-specific R2 endpoint.
 4. In **GitHub → Settings → Secrets and variables → Actions → Variables**, add `VIDEO_POC_SUPABASE_URL` and `VIDEO_POC_SUPABASE_PUBLISHABLE_KEY` with the matching DEV URL and publishable key. Set them before merging to `develop`, or re-run the latest push workflow on `develop` afterward. The deploy job includes them in the DEV frontend build. Open the deployed DEV shell and select **Open DEV video lab**, or visit `/video-poc` on that origin. Complete the check below before treating Phase 2 as live.
@@ -108,7 +108,31 @@ In Cloudflare **Workers & Pages → football-match-review-dev → Observability 
 
 A failed start releases its reservation when signing or request setup failed before dispatch, or when R2 returned a definitive rejection. An ambiguous failure retains its reservation and three-minute protection window. For a stale **Starting** row, wait until **Delete** is enabled, then confirm deletion. The Worker checks the multipart list, aborts matching uploads, and checks that the object is absent before releasing quota. If cleanup fails, correct the R2 settings and retry deletion. The R2 lifecycle fallback cleans up parts but does not release the database reservation by itself.
 
-To retire the lab, delete test recordings and incomplete uploads, then remove the DEV frontend variables and Worker settings and deploy again. Revoke the bucket-scoped credential when it is no longer needed. The DEV-only migration has its own history entry. Remove its schema with a reviewed forward migration when retiring it.
+To retire the lab, first clean up its recordings and reservations. A future forward migration can remove its table and reservation functions. Keep the shared Supabase and R2 Worker settings for match uploads, including the DEV storage cap. If retiring the lab build variables, supply the application with its own DEV Supabase public build settings first.
+
+## Deploy and verify Phase 4 on DEV
+
+1. The `develop` push runs **CI and Worker deployment**. Separately open **GitHub Actions → Apply Supabase migrations → Run workflow**, select `develop`, and leave **Apply** unchecked. Review the plan, then run it again with **Apply** checked. Verify these versions in both the local and remote history columns.
+
+   | Version | Change |
+   | --- | --- |
+   | `20261129070000` | Match management, recording visibility and shared storage totals |
+   | `20261129080000` | Permanent multipart reservations and cleanup transitions |
+   | `20261129090000` | DEV-only lab shares the permanent match quota |
+   | `20261129100000` | Manual notes, player visibility and atomic CSV import |
+
+   The workflow uses the existing `SUPABASE_DEV_DB_URL` secret. Apply forward migrations without resetting DEV. Wait for the migration run and Worker deployment to succeed before opening **Matches**. If deployment finishes first, match calls may return `MATCH_DATABASE_FAILED` until the migrations finish.
+2. Keep `R2_BUCKET_NAME=gamereview` on `football-match-review-dev`. Reuse its existing Supabase settings and bucket-scoped `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, and `R2_SECRET_ACCESS_KEY`. Keep the bucket private. The existing CORS policy must allow the exact DEV origin, `GET`, `HEAD`, and `PUT`, and expose `ETag` for upload and the documented range response headers for native preview. Keep the incomplete multipart lifecycle rule enabled. No new Worker binding, secret, bucket or plan is required.
+3. Leave `VIDEO_POC_LIMIT_BYTES` unset or at `250000000`. It caps combined tracked match and lab usage in DEV. Permanent keys use `recordings/`; lab keys use `video-poc/`. A pending lab cleanup still consumes capacity. The cap excludes unrelated R2 activity and does not enforce an R2 billing limit. When provisioning PROD later, use its separate database, private bucket and credentials. Its optional `MATCH_STORAGE_LIMIT_BYTES` defaults to `9500000000`, and the DEV-only migration is excluded.
+4. On the deployed `/app`, sign in as an authorized coach or admin and create a disposable draft in a category. Upload two compatible MP4s. To verify multiple parts under the DEV cap, use a file larger than 32 MiB. Interrupt an upload, reload, and select the same file using **Resume upload**. Check that the browser sends bytes only to private R2 and that only missing or incorrectly sized parts are sent again. Use **Preview video** to test native seeking and inspect the R2 range responses. Unfinished uploads expire after 24 hours and continue reserving space until explicitly cleaned up. A timed-out operation can retain a three-minute lease before retry is available.
+5. Download the roster, recording references, and sample CSV from **Analysis notes → Import analysis CSV**. Use the supplied recording keys and membership UUIDs. Preview valid and invalid rows, confirm the valid import, and add a manual note. Rename and reorder recordings. Verify the notes still point to their original timeline. Publish, verify visibility as assigned and unassigned players, then unpublish and verify new player reads and playback URL requests are denied. Previously issued R2 URLs may work until their 30-minute expiry or object deletion.
+6. Explicitly delete the test recording or match. Check that its R2 object is gone and the reported capacity returns. If cleanup fails, retry from the item showing pending cleanup after correcting the cause. Confirm the DEV lab still works. Check Worker `$workers.cpuTimeMs` for upload signing, completion and CSV preview/confirm, and use the [R2 diagnostic filters](#diagnose-a-failed-r2-upload) for storage errors.
+
+### Prepare analysis CSV files
+
+The header is `Video,Start,End,Players,Note`. Use UTF-8, optionally with a BOM. Quote fields that contain commas, double quotes or newlines and double internal quotes. Use the stable **Video** key from the recording reference download. Enter recording-relative times as `HH:MM:SS` or `HH:MM:SS.mmm` with an end later than the start and at or before the recording duration. Separate active membership UUIDs with semicolons, or enter `ALL` alone for every currently authorized player in the match category. Each import may contain 1–50 rows, up to 32 KiB with at most 20 recipients and 4,000 characters of feedback per row. Each match supports up to 24 recordings.
+
+Confirming appends all valid rows in one database transaction. If any row fails revalidation, the confirmation response returns the row errors and stores no notes. If a confirmation times out, retry it from the same preview so it reuses the same import ID. Manual notes may be edited on a published match without opening the video. Unpublish before adding or removing recordings. Deletion intentionally removes the selected footage and its notes.
 
 ## Prepare DEV and PROD data services
 
@@ -150,7 +174,7 @@ To retire the lab, delete test recordings and incomplete uploads, then remove th
 
 ### Private R2 buckets
 
-1. In Cloudflare **R2 Object Storage**, activate R2 if needed and review its billing terms. Create two Standard storage buckets, one per environment, such as `football-match-review-dev` and `football-match-review-prod`. Keep public development URLs and custom domains disabled.
+1. In Cloudflare **R2 Object Storage**, activate R2 if needed and review its billing terms. Create two Standard storage buckets, one per environment. The existing DEV bucket is `gamereview`. A separate PROD bucket can be created during production setup. Keep public development URLs and custom domains disabled.
 2. In R2 **Manage API tokens**, create separate **Object Read & Write** S3 credentials scoped to each corresponding bucket. Retain the S3 account endpoint, bucket name, access key ID and secret access key securely. The app deployment token serves a separate purpose.
 3. In each bucket's **Settings → CORS Policy**, install this policy with that environment's exact origin. The signing integration may require additional signed request headers. Add them explicitly if the DEV POC verifies that need.
 
@@ -166,7 +190,7 @@ To retire the lab, delete test recordings and incomplete uploads, then remove th
    ]
    ```
 
-4. Under **Object Lifecycle Rules**, verify an **Abort incomplete multipart uploads** rule, with seven days as the initial fallback. The app will expire and reconcile sessions separately. Check storage and operations in the R2 dashboard and monitor account billing and any available usage alerts. R2 measures account-wide GB-month and operations. The planned app caps are 0.25 GB DEV and 9.5 GB PROD, leaving a 0.25 GB nominal margin. R2 can bill for usage outside its free allowance. Keep test clips small, remove them after testing and approve any temporary cap adjustment before a large-file test.
+4. Under **Object Lifecycle Rules**, verify an **Abort incomplete multipart uploads** rule, with seven days as the initial fallback. The app expires sessions after 24 hours and currently uses manual cancellation to release reservations. Scheduled reconciliation belongs to Phase 6. Check storage and operations in the R2 dashboard and monitor account billing and any available usage alerts. R2 measures account-wide GB-month and operations. The planned app caps are 0.25 GB DEV and 9.5 GB PROD, leaving a 0.25 GB nominal margin. R2 can bill for usage outside its free allowance. Keep test clips small, remove them after testing and approve any temporary cap adjustment before a large-file test.
 
 ### Runtime settings for later phases
 
@@ -183,6 +207,4 @@ Use the Supabase project's **Settings → API Keys** for the publishable and ser
 
 Keep original uploaded MP4 bytes separately under owner control. Before a production migration, run the [Supabase logical backup procedure](https://supabase.com/docs/guides/platform/migrating-within-supabase/backup-restore) using a trusted cloud runner with the matching project connection. Keep schema, roles, data, migration history and any required Auth records in an owner-controlled encrypted location. Keep provider settings and key rotation instructions separately, and check Auth recovery on a disposable environment before relying on backups. A database or Worker rollback cannot recover deleted R2 bytes on its own.
 
-The owner confirmed the Phase 2 live DEV video workflow. The owner confirmed Phase 3.1 live DEV testing. Phase 3.2 migrations and live username and permission checks are pending. Use the [roadmap](PROGRESS.md) for those acceptance gates. The sample CSV at `tests/fixtures/sample-notes.csv` is for later import testing.
-
-test
+The owner confirmed live DEV testing through Phase 3.2. Phase 4 automated tests exercise embedded PostgreSQL, the Workers runtime and simulated Auth/R2 browser flows. Confirm the deployed Phase 4 workflow against live services using the [DEV checklist](#deploy-and-verify-phase-4-on-dev). Use the match-specific template for live imports. The checked-in CSV is a format example with fixture identities.

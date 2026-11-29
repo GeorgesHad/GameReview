@@ -5,10 +5,15 @@ import type { Request } from 'miniflare';
 import { expect, it } from 'vitest';
 import { videoPocPath } from '../../shared/contracts/video-poc';
 
-it('creates a multipart upload with the real Workers Request and a valid SigV4 request', async () => {
+it.each(['lab', 'match'])('creates a %s multipart upload with the real Workers Request and valid SigV4', async (workflow) => {
+  const lab = workflow === 'lab';
   const team = '8be46735-cf65-4baf-8610-a300114ecf48';
   const owner = '15d1490e-f758-4e1e-bcf2-c2d4fa63bf9d';
   const id = 'a58701af-1f73-44fc-ace0-6d039a5860c3';
+  const category = '11223344-4321-4000-8000-123456789abc';
+  const match = 'a1122334-4321-4000-8000-123456789abc';
+  const path = lab ? videoPocPath : `/api/v1/teams/${team}/categories/${category}/matches/${match}/recordings`;
+  const objectKey = `${lab ? 'video-poc' : 'recordings'}/${id}.mp4`;
   const account = 'a'.repeat(32);
   const supabase = 'https://fixture.supabase.co';
   const key = 'fixture-signing-secret';
@@ -30,6 +35,16 @@ it('creates a multipart upload with the real Workers Request and a valid SigV4 r
       switch (url.pathname) {
         case '/auth/v1/user': return Response.json({ id: owner });
         case '/rest/v1/team_memberships': return Response.json([{ user_id: owner }]);
+        case '/rest/v1/rpc/app_match_upload': {
+          const requestData = await request.json() as { p_action: string; p_data: object };
+          expect(requestData).toMatchObject({ p_actor: owner, p_team: team, p_category: category, p_match: match, p_recording: id });
+          if (requestData.p_action === 'reserve') {
+            expect(requestData.p_data).toMatchObject({ ...metadata, title: 'First half', cap: 250_000_000 });
+            return Response.json({ result: 'created', row: { ...reservation, object_key: objectKey } });
+          }
+          expect(requestData).toMatchObject({ p_action: 'change', p_data: { previous: 'starting', status: 'uploading', upload_id: 'fixture-upload' } });
+          return Response.json({ ...reservation, status: 'uploading', busy_until: null, upload_id: 'fixture-upload' });
+        }
         case '/rest/v1/rpc/video_poc_reserve': return Response.json({ result: 'created', row: reservation });
         case '/rest/v1/video_poc_recordings': {
           expect(await request.json()).toMatchObject({ status: 'uploading', upload_id: 'fixture-upload' });
@@ -38,7 +53,7 @@ it('creates a multipart upload with the real Workers Request and a valid SigV4 r
       }
     }
     expect(url.hostname).toBe(`${account}.r2.cloudflarestorage.com`);
-    expect(url.pathname).toBe(`/fixture-bucket/video-poc/${id}.mp4`);
+    expect(url.pathname).toBe(`/fixture-bucket/${objectKey}`);
     expect(url.searchParams.has('uploads')).toBe(true);
     expect(request.method).toBe('POST');
     expect(request.headers.get('Content-Type')).toBe('video/mp4');
@@ -74,12 +89,12 @@ it('creates a multipart upload with the real Workers Request and a valid SigV4 r
   try {
     const claims = { iss: `${supabase}/auth/v1`, aud: 'authenticated', sub: owner, exp: Math.floor(Date.now() / 1000) + 60 };
     const token = `fixture.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.fixture`;
-    const response = await mf.dispatchFetch(`http://localhost${videoPocPath}`, {
-      method: 'POST', body: JSON.stringify(metadata), headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    const response = await mf.dispatchFetch(`http://localhost${path}`, {
+      method: 'POST', body: JSON.stringify(lab ? metadata : { ...metadata, title: 'First half' }), headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
     });
     expect(response.status, JSON.stringify(outbound)).toBe(200);
     expect(await response.json()).toMatchObject({ id, status: 'uploading' });
-    expect(outbound).toHaveLength(5);
+    expect(outbound).toHaveLength(lab ? 5 : 4);
   } finally {
     await mf.dispose();
   }

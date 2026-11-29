@@ -1,7 +1,7 @@
 import { AwsClient } from 'aws4fetch';
 import { XMLParser } from 'fast-xml-parser';
 import type { SignedVideoUrl } from '../../../shared/contracts/video-poc';
-import type { VideoConfig } from './config';
+import type { R2Config } from './config';
 import { exceptionFailure, exceptionType, providerCode, providerFailure, providerRequestId, R2Failure } from './r2-diagnostics';
 import type { R2Operation, R2Stage } from './r2-diagnostics';
 
@@ -28,7 +28,7 @@ export class R2VideoStore {
   private readonly signer: AwsClient;
   private readonly bucket: string;
 
-  constructor(config: VideoConfig, private readonly requestId: string) {
+  constructor(config: R2Config, private readonly requestId: string, private readonly objectKey = keyFor) {
     this.signer = new AwsClient({
       accessKeyId: config.accessKeyId, secretAccessKey: config.secretAccessKey, service: 's3', region: 'auto', retries: 0,
     });
@@ -106,7 +106,7 @@ export class R2VideoStore {
   }
 
   async abortUnknown(id: string) {
-    const key = keyFor(id);
+    const key = this.objectKey(id);
     const uploads = await this.run('ListMultipartUploads', 'GET', async (operation) => {
       const response = await this.request(operation, null, { uploads: '', prefix: key, 'max-uploads': '20' }, {});
       const list = (await this.xml(operation, response)).ListMultipartUploadsResult;
@@ -130,7 +130,10 @@ export class R2VideoStore {
   }
 
   private url(id: string | null, query: Record<string, string>) {
-    const url = new URL(id ? `${this.bucket}/${keyFor(id)}` : this.bucket);
+    const segments = id ? this.objectKey(id).split('/') : [];
+    if (segments.some((segment) => !segment || segment === '.' || segment === '..')) throw malformed('Invalid storage key.');
+    const path = segments.map(encodeURIComponent).join('/');
+    const url = new URL(path ? `${this.bucket}/${path}` : this.bucket);
     url.search = new URLSearchParams(query).toString();
     return url;
   }

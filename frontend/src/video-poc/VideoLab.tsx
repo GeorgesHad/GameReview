@@ -119,7 +119,7 @@ function Workspace() {
     event.preventDefault();
     if (!file) return;
     void run('Reading MP4 metadata', async (signal) => {
-      await uploadFile(file, {
+      await uploadFile(file, { api: videoApi,
         id: resume?.id ?? crypto.randomUUID(), ...(resume ? { resume } : {}), available, signal,
         report: (label, fraction) => setJob({ label, fraction, pausable: true }),
       });

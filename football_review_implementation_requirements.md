@@ -153,9 +153,9 @@ V1 needs only original-quality playback. Do not delay the release for 720p/480p 
 
 The local notes-generation tool does not exist and is not part of this project. Use manually generated CSV fixtures with compatible sample videos for development and testing.
 
-### Proposed V1 CSV contract
+### V1 CSV contract
 
-This is a deliberately simple initial format chosen for testing and implementation; it can be revised independently of the future local tool.
+Use the recording reference export to obtain stable match-local recording keys. The examples below use fixture recording keys and membership UUIDs.
 
 ```csv
 Video,Start,End,Players,Note
@@ -166,7 +166,7 @@ H2,00:00:05,00:00:15,ALL,"Good collective press"
 
 - `Video`: stable, match-local import key shown in the coach interface (e.g. `H1`, `H2`); it is not a display-order index or mutable title.
 - `Start`, `End`: recording-relative `HH:MM:SS` with optional milliseconds (`.mmm`); normalize to integer milliseconds. Validate `0 <= start < end <= duration` using an explicitly documented small tolerance only if necessary for browser media metadata.
-- `Players`: semicolon-separated stable player membership UUIDs, or `ALL` alone for category-wide feedback. A future roster export can supply the UUIDs. Finalize the human-friendly workflow in Phase 4. Reject unknown, duplicate (or normalize duplicates consistently), inactive, or out-of-category references.
+- `Players`: semicolon-separated stable player membership UUIDs, or `ALL` alone for category-wide feedback. The category roster export supplies the display name, username and stable membership UUID. Reject unknown, duplicate (or normalize duplicates consistently), inactive, or out-of-category references.
 - `Note`: non-empty plain text, with a documented reasonable length cap. Support UTF-8, optional BOM, CRLF/LF, quoted fields and embedded commas/newlines using a real CSV parser.
 - Treat `ALL` as a category-wide visibility flag. Only players with current access to the match category can read it, even if their membership was added after import. Explicit assignments remain attached to the original membership.
 
@@ -178,7 +178,7 @@ H2,00:00:05,00:00:15,ALL,"Good collective press"
 4. Guard against repeated submission/network retry creating duplicate notes, e.g. an idempotency key scoped to the match/import. Do not silently overwrite existing notes. Default import behavior: append; replacement, if ever implemented, must be explicit and confirmed.
 5. Coach can create, edit and delete individual notes and assignments manually, without streaming video. Players are read-only.
 
-Do not store the CSV as the live source of truth. Store normalized notes/assignments in PostgreSQL. No need to retain original CSV files in cloud storage after successful import. The CSV parser can do preview work in the browser, but server-side authorization and data validation are mandatory.
+Do not store the CSV as the live source of truth. Store normalized notes/assignments in PostgreSQL. No need to retain original CSV files in cloud storage after successful import. Phase 4 uses server-side preview and confirmation, with up to 32 KiB and 50 rows per import, up to 20 recipients per row, and 4,000 characters of feedback per note. The confirmation receipt is match-scoped and rejects reuse of its ID with different CSV content.
 
 ## 8. Player experience
 

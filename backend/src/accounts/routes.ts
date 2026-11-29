@@ -10,7 +10,7 @@ import { verifySupabaseUser } from './supabase';
 import { videoConfig } from '../video-poc/config';
 import { internalAddress, passwordLogin } from './password-login';
 
-function authConfig(context: Context<AppEnv>) {
+export function authConfig(context: Context<AppEnv>) {
   const { SUPABASE_URL: url, SUPABASE_PUBLISHABLE_KEY: publishableKey, SUPABASE_SERVER_SECRET_KEY: secretKey } = context.env;
   if (!url || !/^https:\/\/[a-z0-9-]+\.supabase\.co$/.test(url) || !publishableKey || !secretKey) {
     throw new ApiError(503, 'ACCOUNTS_UNCONFIGURED', 'Team sign-in is not configured on this Worker.');

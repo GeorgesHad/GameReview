@@ -17,7 +17,7 @@ export async function signOut() {
   }
 }
 
-export async function applicationApi<T>(path: string, init: RequestInit = {}) {
+export async function applicationResponse(path: string, init: RequestInit = {}) {
   const { data: { session } } = await appAuth.auth.getSession();
   if (!session) throw new Error('Your session ended. Sign in again.');
   const headers = new Headers(init.headers);
@@ -35,6 +35,11 @@ export async function applicationApi<T>(path: string, init: RequestInit = {}) {
     const message = data?.error?.message ?? 'The request failed. Try again.';
     throw new Error(requestId ? `${message} Request ID: ${requestId}.` : message);
   }
+  return response;
+}
+
+export async function applicationApi<T>(path: string, init: RequestInit = {}) {
+  const response = await applicationResponse(path, init);
   if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
 }

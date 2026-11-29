@@ -1,6 +1,6 @@
 import { newRecording, partBytes } from '../../../shared/contracts/video-poc';
 import type { Recording, SignedVideoUrl } from '../../../shared/contracts/video-poc';
-import { videoApi } from './api';
+type UploadApi = <T>(path: string, init?: RequestInit) => Promise<T>;
 
 function aborted(signal: AbortSignal) {
   return signal.reason ?? new DOMException('Upload paused', 'AbortError');
@@ -79,7 +79,7 @@ function putPart(url: string, blob: Blob, signal: AbortSignal, report: (bytes: n
         xhr.status === 429 || xhr.status >= 500 || xhr.status === 403,
       ));
     };
-    xhr.onerror = xhr.ontimeout = () => reject(new PartTransferError('Direct upload to R2 failed. Check your connection and the DEV bucket CORS origin, then resume.', true));
+    xhr.onerror = xhr.ontimeout = () => reject(new PartTransferError('Direct upload to R2 failed. Check your connection and the bucket CORS origin, then resume.', true));
     xhr.onabort = () => reject(aborted(signal));
     xhr.onloadend = () => signal.removeEventListener('abort', onAbort);
     signal.addEventListener('abort', onAbort, { once: true });
@@ -87,9 +87,9 @@ function putPart(url: string, blob: Blob, signal: AbortSignal, report: (bytes: n
   });
 }
 
-async function transferPart(id: string, number: number, blob: Blob, signal: AbortSignal, report: (bytes: number) => void) {
+async function transferPart(api: UploadApi, id: string, number: number, blob: Blob, signal: AbortSignal, report: (bytes: number) => void) {
   for (let attempt = 1; ; attempt++) {
-    const { url } = await videoApi<SignedVideoUrl>(`/${id}/parts/${number}`, { method: 'POST', signal });
+    const { url } = await api<SignedVideoUrl>(`/${id}/parts/${number}`, { method: 'POST', signal });
     try {
       return await putPart(url, blob, signal, report);
     } catch (error) {
@@ -103,12 +103,12 @@ async function transferPart(id: string, number: number, blob: Blob, signal: Abor
 
 export async function uploadFile(
   file: File,
-  options: { id: string; resume?: Recording; available: number; signal: AbortSignal; report: (label: string, fraction: number) => void },
+  options: { id: string; resume?: Recording; available: number; signal: AbortSignal; report: (label: string, fraction: number) => void; api: UploadApi },
 ) {
-  const { id, resume, available, signal, report } = options;
+  const { id, resume, available, signal, report, api } = options;
   if (!/\.mp4$/i.test(file.name) || !file.size) throw new Error('Select a non-empty MP4 recording.');
   if (resume && file.size !== resume.size) throw new Error('Select the original file. Its size does not match this upload.');
-  if (!resume && file.size > available) throw new Error('This file exceeds available DEV storage. Delete test recordings or adjust the approved budget.');
+  if (!resume && file.size > available) throw new Error('This file exceeds available storage. Free space before starting the upload.');
 
   const durationMs = resume?.durationMs ?? await readDuration(file, signal);
   report('Checking file identity', 0);
@@ -117,9 +117,9 @@ export async function uploadFile(
 
   const data = newRecording.safeParse({ id, name: file.name, size: file.size, durationMs, sha256: digest });
   if (!resume && !data.success) throw new Error('The file metadata is outside the supported filename, duration or size limits.');
-  const recording = resume ?? await videoApi<Recording>('', { method: 'POST', body: JSON.stringify(data.data), signal });
+  const recording = resume ?? await api<Recording>('', { method: 'POST', body: JSON.stringify(data.data), signal });
   if (recording.status !== 'uploading') throw new Error('This recording is already being processed. Check the refreshed list.');
-  const { completed } = await videoApi<{ completed: number[] }>(`/${id}/parts`, { signal });
+  const { completed } = await api<{ completed: number[] }>(`/${id}/parts`, { signal });
   const uploaded = new Set(completed);
   const count = Math.ceil(file.size / partBytes);
   let bytesSent = completed.reduce((total, number) => total + file.slice((number - 1) * partBytes, number * partBytes).size, 0);
@@ -128,10 +128,10 @@ export async function uploadFile(
     if (uploaded.has(part)) continue;
     const slice = file.slice((part - 1) * partBytes, part * partBytes);
     report(`Uploading part ${part} of ${count}`, bytesSent / file.size);
-    await transferPart(id, part, slice, signal, (bytes) => report(`Uploading part ${part} of ${count}`, (bytesSent + bytes) / file.size));
+    await transferPart(api, id, part, slice, signal, (bytes) => report(`Uploading part ${part} of ${count}`, (bytesSent + bytes) / file.size));
     bytesSent += slice.size;
     report(`Uploaded part ${part} of ${count}`, bytesSent / file.size);
   }
   report('Verifying the uploaded object', 1);
-  return videoApi<Recording>(`/${id}/complete`, { method: 'POST', signal });
+  return api<Recording>(`/${id}/complete`, { method: 'POST', signal });
 }

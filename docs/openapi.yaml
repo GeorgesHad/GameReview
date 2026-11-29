@@ -384,6 +384,401 @@ paths:
       responses:
         '204': { description: No recording remains for this owner and ID. }
         default: { $ref: '#/components/responses/DevError' }
+  /api/v1/teams/{teamId}/categories/{categoryId}/matches:
+    parameters:
+      - { $ref: '#/components/parameters/TeamId' }
+      - { $ref: '#/components/parameters/CategoryId' }
+    get:
+      operationId: listMatches
+      summary: List matches in a category. Players see only published matches.
+      security: [{ AppBearer: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/RosterCursor' }
+      responses:
+        '200':
+          description: Page of up to 50 matches, most recent first.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MatchPage' }
+        default: { $ref: '#/components/responses/AccountError' }
+    post:
+      operationId: createMatch
+      summary: Create a draft as category staff.
+      security: [{ AppBearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MatchInput' }
+      responses:
+        '201':
+          description: Draft created.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MatchSummary' }
+        default: { $ref: '#/components/responses/AccountError' }
+  /api/v1/teams/{teamId}/categories/{categoryId}/matches/storage:
+    parameters:
+      - { $ref: '#/components/parameters/TeamId' }
+      - { $ref: '#/components/parameters/CategoryId' }
+    get:
+      operationId: getMatchStorage
+      summary: Read the environment-wide storage budget as category staff.
+      security: [{ AppBearer: [] }]
+      responses:
+        '200':
+          description: Success.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MatchStorage' }
+        default: { $ref: '#/components/responses/AccountError' }
+  /api/v1/teams/{teamId}/categories/{categoryId}/matches/{matchId}:
+    parameters:
+      - { $ref: '#/components/parameters/TeamId' }
+      - { $ref: '#/components/parameters/CategoryId' }
+      - { $ref: '#/components/parameters/MatchId' }
+    get:
+      operationId: getMatch
+      summary: Read a match in the category. Player responses omit quota and note counts.
+      security: [{ AppBearer: [] }]
+      responses:
+        '200':
+          description: Success.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MatchDetail' }
+        default: { $ref: '#/components/responses/AccountError' }
+    patch:
+      operationId: updateMatch
+      summary: Update match metadata as category staff.
+      security: [{ AppBearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MatchInput' }
+      responses:
+        '204': { description: Saved. }
+        default: { $ref: '#/components/responses/AccountError' }
+    delete:
+      operationId: deleteMatch
+      summary: Confirm permanent deletion of all match footage and analysis as category staff.
+      security: [{ AppBearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MatchDelete' }
+      responses:
+        '204': { description: The match and its data have been removed. }
+        '202':
+          description: One recording was removed. Repeat the same confirmed request to continue cleanup.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MatchCleanup' }
+        default: { $ref: '#/components/responses/AccountError' }
+  /api/v1/teams/{teamId}/categories/{categoryId}/matches/{matchId}/publish:
+    parameters:
+      - { $ref: '#/components/parameters/TeamId' }
+      - { $ref: '#/components/parameters/CategoryId' }
+      - { $ref: '#/components/parameters/MatchId' }
+    post:
+      operationId: publishMatch
+      summary: Publish as category staff once every intended recording is ready and no upload is pending.
+      security: [{ AppBearer: [] }]
+      responses:
+        '204': { description: Published. }
+        default: { $ref: '#/components/responses/AccountError' }
+  /api/v1/teams/{teamId}/categories/{categoryId}/matches/{matchId}/unpublish:
+    parameters:
+      - { $ref: '#/components/parameters/TeamId' }
+      - { $ref: '#/components/parameters/CategoryId' }
+      - { $ref: '#/components/parameters/MatchId' }
+    post:
+      operationId: unpublishMatch
+      summary: Unpublish as category staff and prevent new player access and playback grants.
+      security: [{ AppBearer: [] }]
+      responses:
+        '204': { description: Unpublished. }
+        default: { $ref: '#/components/responses/AccountError' }
+  /api/v1/teams/{teamId}/categories/{categoryId}/matches/{matchId}/recordings:
+    parameters:
+      - { $ref: '#/components/parameters/TeamId' }
+      - { $ref: '#/components/parameters/CategoryId' }
+      - { $ref: '#/components/parameters/MatchId' }
+    post:
+      operationId: startMatchRecording
+      summary: Reserve environment storage and start a private R2 upload on a draft. Category staff only.
+      security: [{ AppBearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MatchRecordingInput' }
+      responses:
+        '200':
+          description: Success.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DevRecording' }
+        default: { $ref: '#/components/responses/AccountError' }
+  /api/v1/teams/{teamId}/categories/{categoryId}/matches/{matchId}/recordings/order:
+    parameters:
+      - { $ref: '#/components/parameters/TeamId' }
+      - { $ref: '#/components/parameters/CategoryId' }
+      - { $ref: '#/components/parameters/MatchId' }
+    patch:
+      operationId: reorderMatchRecordings
+      summary: Submit the full ordered list of recording UUIDs as category staff.
+      security: [{ AppBearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MatchRecordingOrder' }
+      responses:
+        '204': { description: Order saved. }
+        default: { $ref: '#/components/responses/AccountError' }
+  /api/v1/teams/{teamId}/categories/{categoryId}/matches/{matchId}/recordings/{recordingId}:
+    parameters:
+      - { $ref: '#/components/parameters/TeamId' }
+      - { $ref: '#/components/parameters/CategoryId' }
+      - { $ref: '#/components/parameters/MatchId' }
+      - { $ref: '#/components/parameters/MatchRecordingId' }
+    patch:
+      operationId: renameMatchRecording
+      summary: Rename without changing recording identity. Category staff only.
+      security: [{ AppBearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MatchRecordingTitle' }
+      responses:
+        '204': { description: Title saved. }
+        default: { $ref: '#/components/responses/AccountError' }
+    delete:
+      operationId: deleteMatchRecording
+      summary: Abort any multipart upload, verify R2 deletion and remove associated notes. Category staff only on drafts.
+      security: [{ AppBearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MatchRecordingDelete' }
+      responses:
+        '204': { description: Recording and quota reservation removed. }
+        default: { $ref: '#/components/responses/AccountError' }
+  /api/v1/teams/{teamId}/categories/{categoryId}/matches/{matchId}/recordings/{recordingId}/parts:
+    parameters:
+      - { $ref: '#/components/parameters/TeamId' }
+      - { $ref: '#/components/parameters/CategoryId' }
+      - { $ref: '#/components/parameters/MatchId' }
+      - { $ref: '#/components/parameters/MatchRecordingId' }
+    get:
+      operationId: listMatchRecordingParts
+      summary: List saved parts that match the expected sizes. Use this for resume.
+      security: [{ AppBearer: [] }]
+      responses:
+        '200':
+          description: Success.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MatchUploadParts' }
+        default: { $ref: '#/components/responses/AccountError' }
+  /api/v1/teams/{teamId}/categories/{categoryId}/matches/{matchId}/recordings/{recordingId}/parts/{part}:
+    parameters:
+      - { $ref: '#/components/parameters/TeamId' }
+      - { $ref: '#/components/parameters/CategoryId' }
+      - { $ref: '#/components/parameters/MatchId' }
+      - { $ref: '#/components/parameters/MatchRecordingId' }
+      - { in: path, name: part, required: true, schema: { type: integer, minimum: 1, maximum: 291 } }
+    post:
+      operationId: signMatchRecordingPart
+      summary: Issue a size-bound direct R2 PUT URL for one part to category staff.
+      security: [{ AppBearer: [] }]
+      responses:
+        '200':
+          description: Success.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MatchSignedUrl' }
+        default: { $ref: '#/components/responses/AccountError' }
+  /api/v1/teams/{teamId}/categories/{categoryId}/matches/{matchId}/recordings/{recordingId}/complete:
+    parameters:
+      - { $ref: '#/components/parameters/TeamId' }
+      - { $ref: '#/components/parameters/CategoryId' }
+      - { $ref: '#/components/parameters/MatchId' }
+      - { $ref: '#/components/parameters/MatchRecordingId' }
+    post:
+      operationId: completeMatchRecording
+      summary: Verify parts, complete the upload and verify object size and media type. Category staff only.
+      security: [{ AppBearer: [] }]
+      responses:
+        '200':
+          description: Success.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DevRecording' }
+        default: { $ref: '#/components/responses/AccountError' }
+  /api/v1/teams/{teamId}/categories/{categoryId}/matches/{matchId}/recordings/{recordingId}/playback:
+    parameters:
+      - { $ref: '#/components/parameters/TeamId' }
+      - { $ref: '#/components/parameters/CategoryId' }
+      - { $ref: '#/components/parameters/MatchId' }
+      - { $ref: '#/components/parameters/MatchRecordingId' }
+    post:
+      operationId: signMatchPlayback
+      summary: Issue a private Range-capable R2 GET for an available recording. Players require a currently published match.
+      security: [{ AppBearer: [] }]
+      responses:
+        '200':
+          description: Success.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MatchSignedUrl' }
+        default: { $ref: '#/components/responses/AccountError' }
+  /api/v1/teams/{teamId}/categories/{categoryId}/matches/{matchId}/notes:
+    parameters:
+      - { $ref: '#/components/parameters/TeamId' }
+      - { $ref: '#/components/parameters/CategoryId' }
+      - { $ref: '#/components/parameters/MatchId' }
+    get:
+      operationId: listMatchNotes
+      summary: Read notes with category and publication checks. Players see only category-wide and individually assigned notes.
+      security: [{ AppBearer: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/RosterCursor' }
+        - { in: query, name: recording, schema: { type: string, format: uuid } }
+        - { in: query, name: player, description: Staff filter includes category-wide notes., schema: { type: string, format: uuid } }
+        - { in: query, name: at, description: Recording-relative HH:MM:SS or HH:MM:SS.mmm., schema: { type: string } }
+      responses:
+        '200':
+          description: Success.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MatchNotePage' }
+        default: { $ref: '#/components/responses/AccountError' }
+    post:
+      operationId: createMatchNote
+      summary: Add an analysis note as category staff.
+      security: [{ AppBearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MatchNoteInput' }
+      responses:
+        '201':
+          description: Note created.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MatchNoteId' }
+        default: { $ref: '#/components/responses/AccountError' }
+  /api/v1/teams/{teamId}/categories/{categoryId}/matches/{matchId}/notes/{noteId}:
+    parameters:
+      - { $ref: '#/components/parameters/TeamId' }
+      - { $ref: '#/components/parameters/CategoryId' }
+      - { $ref: '#/components/parameters/MatchId' }
+      - { $ref: '#/components/parameters/MatchNoteId' }
+    patch:
+      operationId: updateMatchNote
+      summary: Edit an analysis note as category staff, including after publication.
+      security: [{ AppBearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MatchNoteInput' }
+      responses:
+        '200':
+          description: Success.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MatchNoteId' }
+        default: { $ref: '#/components/responses/AccountError' }
+    delete:
+      operationId: deleteMatchNote
+      summary: Remove an analysis note as category staff.
+      security: [{ AppBearer: [] }]
+      responses:
+        '204': { description: Note deleted. }
+        default: { $ref: '#/components/responses/AccountError' }
+  /api/v1/teams/{teamId}/categories/{categoryId}/matches/{matchId}/players:
+    parameters:
+      - { $ref: '#/components/parameters/TeamId' }
+      - { $ref: '#/components/parameters/CategoryId' }
+      - { $ref: '#/components/parameters/MatchId' }
+    get:
+      operationId: listMatchPlayers
+      summary: List active category players for staff assignment controls.
+      security: [{ AppBearer: [] }]
+      responses:
+        '200':
+          description: Success.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MatchPlayers' }
+        default: { $ref: '#/components/responses/AccountError' }
+  /api/v1/teams/{teamId}/categories/{categoryId}/matches/{matchId}/csv/preview:
+    parameters:
+      - { $ref: '#/components/parameters/TeamId' }
+      - { $ref: '#/components/parameters/CategoryId' }
+      - { $ref: '#/components/parameters/MatchId' }
+    post:
+      operationId: previewMatchImport
+      summary: Resolve recording IDs, timestamps and recipients. Validate without saving notes.
+      security: [{ AppBearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MatchCsv' }
+      responses:
+        '200':
+          description: Success.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MatchImportPreview' }
+        default: { $ref: '#/components/responses/AccountError' }
+  /api/v1/teams/{teamId}/categories/{categoryId}/matches/{matchId}/csv/import:
+    parameters:
+      - { $ref: '#/components/parameters/TeamId' }
+      - { $ref: '#/components/parameters/CategoryId' }
+      - { $ref: '#/components/parameters/MatchId' }
+    post:
+      operationId: confirmMatchImport
+      summary: Revalidate and atomically append notes as category staff, using a match-local idempotency key.
+      security: [{ AppBearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MatchCsvConfirmation' }
+      responses:
+        '200':
+          description: Import receipt, or validation rows when nothing was written.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MatchImportResult' }
+        default: { $ref: '#/components/responses/AccountError' }
+  /api/v1/teams/{teamId}/categories/{categoryId}/matches/{matchId}/csv/{kind}:
+    parameters:
+      - { $ref: '#/components/parameters/TeamId' }
+      - { $ref: '#/components/parameters/CategoryId' }
+      - { $ref: '#/components/parameters/MatchId' }
+      - { in: path, name: kind, required: true, schema: { type: string, enum: [roster, recordings, template] } }
+    get:
+      operationId: downloadMatchCsv
+      summary: Download category roster, stable recording references or a sample notes template. Category staff only.
+      security: [{ AppBearer: [] }]
+      responses:
+        '200':
+          description: UTF-8 CSV attachment with BOM.
+          content:
+            text/csv:
+              schema: { type: string }
+        default: { $ref: '#/components/responses/AccountError' }
 components:
   securitySchemes:
     AppBearer:
@@ -405,6 +800,21 @@ components:
     CategoryId:
       in: path
       name: categoryId
+      required: true
+      schema: { type: string, format: uuid }
+    MatchId:
+      name: matchId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    MatchRecordingId:
+      name: recordingId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    MatchNoteId:
+      name: noteId
+      in: path
       required: true
       schema: { type: string, format: uuid }
     NameSearch:
@@ -478,6 +888,191 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
   schemas:
+    MatchInput:
+      type: object
+      required: [opponent, date, competition, result, venue]
+      properties:
+        opponent: { type: string, minLength: 1, maxLength: 160 }
+        date: { type: string, format: date }
+        competition: { type: [string, 'null'], maxLength: 160 }
+        result: { type: [string, 'null'], maxLength: 80 }
+        venue: { enum: [home, away, neutral, null] }
+    MatchSummary:
+      allOf:
+        - $ref: '#/components/schemas/MatchInput'
+        - type: object
+          required: [id, status, deleting]
+          properties:
+            id: { type: string, format: uuid }
+            status: { enum: [draft, published, archived] }
+            deleting: { type: boolean }
+    MatchPage:
+      type: object
+      required: [items, next]
+      properties:
+        items: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/MatchSummary' } }
+        next: { type: [string, 'null'], format: uuid }
+    MatchStorage:
+      type: object
+      required: [used, reserved, limit]
+      properties:
+        used: { type: integer, minimum: 0 }
+        reserved: { type: integer, minimum: 0 }
+        limit: { type: integer, minimum: 1, maximum: 9750000000 }
+    MatchDetail:
+      allOf:
+        - $ref: '#/components/schemas/MatchSummary'
+        - type: object
+          required: [recordings]
+          properties:
+            recordings: { type: array, items: { $ref: '#/components/schemas/MatchRecording' } }
+            storage: { $ref: '#/components/schemas/MatchStorage' }
+    MatchDelete:
+      type: object
+      required: [confirm]
+      properties:
+        confirm: { const: true }
+    MatchCleanup:
+      type: object
+      required: [pending]
+      properties:
+        pending: { const: true }
+    MatchRecordingDelete:
+      allOf:
+        - $ref: '#/components/schemas/MatchDelete'
+        - type: object
+          required: [noteCount]
+          properties:
+            noteCount: { type: integer, minimum: 0, description: Number of associated notes from the last details response. }
+    MatchRecordingTitle:
+      type: object
+      required: [title]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 160 }
+    MatchRecordingInput:
+      allOf:
+        - $ref: '#/components/schemas/DevRecordingInput'
+        - $ref: '#/components/schemas/MatchRecordingTitle'
+    MatchRecording:
+      allOf:
+        - $ref: '#/components/schemas/DevRecordingInput'
+        - $ref: '#/components/schemas/MatchRecordingTitle'
+        - type: object
+          required: [importKey, order, status, expiresAt, busyUntil]
+          properties:
+            importKey: { type: string, pattern: '^[A-Z0-9_-]{1,32}$' }
+            order: { type: integer, minimum: 0 }
+            status: { enum: [starting, uploading, completing, ready, deleting, archived] }
+            expiresAt: { type: string, format: date-time }
+            busyUntil: { type: [string, 'null'], format: date-time }
+            noteCount: { type: integer, minimum: 0, description: Staff only. }
+    MatchRecordingOrder:
+      type: object
+      required: [ids]
+      properties:
+        ids: { type: array, maxItems: 24, uniqueItems: true, items: { type: string, format: uuid } }
+    MatchUploadParts:
+      type: object
+      required: [completed]
+      properties:
+        completed: { type: array, items: { type: integer, minimum: 1 } }
+    MatchSignedUrl:
+      type: object
+      required: [url, expiresIn]
+      properties:
+        url: { type: string, format: uri }
+        expiresIn: { type: integer, minimum: 1, maximum: 1800 }
+    MatchNoteId:
+      type: object
+      required: [id]
+      properties:
+        id: { type: string, format: uuid }
+    MatchNoteFields:
+      type: object
+      required: [recording, startMs, endMs, audience, text]
+      properties:
+        recording: { type: string, format: uuid }
+        startMs: { type: integer, minimum: 0 }
+        endMs: { type: integer, minimum: 1 }
+        audience: { enum: [assigned, category] }
+        text: { type: string, minLength: 1, maxLength: 4000 }
+    MatchNoteInput:
+      allOf:
+        - $ref: '#/components/schemas/MatchNoteFields'
+        - type: object
+          required: [players]
+          properties:
+            players: { type: array, maxItems: 100, items: { type: string, format: uuid } }
+    MatchRecipient:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+    MatchPlayers:
+      type: array
+      items:
+        allOf:
+          - $ref: '#/components/schemas/MatchRecipient'
+          - type: object
+            required: [username]
+            properties:
+              username: { type: [string, 'null'] }
+    MatchNote:
+      allOf:
+        - $ref: '#/components/schemas/MatchNoteId'
+        - $ref: '#/components/schemas/MatchNoteFields'
+        - type: object
+          required: [players]
+          properties:
+            players: { type: array, description: Staff recipient details. Empty in player responses., items: { $ref: '#/components/schemas/MatchRecipient' } }
+    MatchNotePage:
+      type: object
+      required: [items, next]
+      properties:
+        items: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/MatchNote' } }
+        next: { type: [string, 'null'], format: uuid }
+    MatchCsv:
+      type: object
+      required: [csv]
+      properties:
+        csv: { type: string, description: 'UTF-8 CSV (32 KiB, 1–50 notes, 20 recipients per row, optional BOM).' }
+    MatchCsvConfirmation:
+      allOf:
+        - $ref: '#/components/schemas/MatchCsv'
+        - type: object
+          required: [importId]
+          properties:
+            importId: { type: string, format: uuid, description: Reuse this key with the identical CSV when retrying confirmation. }
+    MatchImportPreview:
+      type: object
+      required: [valid, rows]
+      properties:
+        valid: { type: boolean }
+        rows:
+          type: array
+          items:
+            type: object
+            required: [row, recording, recordingTitle, reference, startMs, endMs, audience, players, text, errors]
+            properties:
+              row: { type: integer, minimum: 2 }
+              recording: { type: [string, 'null'], format: uuid }
+              recordingTitle: { type: [string, 'null'] }
+              reference: { type: string }
+              startMs: { type: [integer, 'null'] }
+              endMs: { type: [integer, 'null'] }
+              audience: { enum: [assigned, category] }
+              players: { type: array, items: { $ref: '#/components/schemas/MatchRecipient' } }
+              text: { type: string }
+              errors: { type: array, items: { type: string } }
+    MatchImportResult:
+      oneOf:
+        - $ref: '#/components/schemas/MatchImportPreview'
+        - type: object
+          required: [imported, replayed]
+          properties:
+            imported: { type: integer, minimum: 1, maximum: 50 }
+            replayed: { type: boolean }
     Role:
       type: string
       enum: [player, coach, admin]
