@@ -155,16 +155,16 @@ The local notes-generation tool does not exist and is not part of this project. 
 
 ### V1 CSV contract
 
-Use the recording reference export to obtain stable match-local recording keys. The examples below use fixture recording keys and membership UUIDs.
+Choose any non-empty video reference when preparing the CSV. The examples use arbitrary labels and fixture membership UUIDs. The recording reference export remains available for authors who prefer stable match-local keys.
 
 ```csv
 Video,Start,End,Players,Note
-H1,00:00:12,00:00:22,ab000000-1234-4000-8000-000000000006;ab000000-1234-4000-8000-000000000008,"Close the passing lane"
-H1,00:00:30,00:00:45,ab000000-1234-4000-8000-000000000010,"Scan before receiving, then turn"
-H2,00:00:05,00:00:15,ALL,"Good collective press"
+First Half,00:00:12,00:00:22,ab000000-1234-4000-8000-000000000006;ab000000-1234-4000-8000-000000000008,"Close the passing lane"
+First Half,00:00:30,00:00:45,ab000000-1234-4000-8000-000000000010,"Scan before receiving, then turn"
+GOPR0012.mp4,00:00:05,00:00:15,ALL,"Good collective press"
 ```
 
-- `Video`: stable, match-local import key shown in the coach interface (e.g. `H1`, `H2`); it is not a display-order index or mutable title.
+- `Video`: non-empty text after trimming surrounding whitespace. References are case-sensitive. An exact stable key resolves automatically to an available match recording. Coaches can override the choice and map several references to the same recording.
 - `Start`, `End`: recording-relative `HH:MM:SS` with optional milliseconds (`.mmm`); normalize to integer milliseconds. Validate `0 <= start < end <= duration` using an explicitly documented small tolerance only if necessary for browser media metadata.
 - `Players`: semicolon-separated stable player membership UUIDs, or `ALL` alone for category-wide feedback. The category roster export supplies the display name, username and stable membership UUID. Reject unknown, duplicate (or normalize duplicates consistently), inactive, or out-of-category references.
 - `Note`: non-empty plain text, with a documented reasonable length cap. Support UTF-8, optional BOM, CRLF/LF, quoted fields and embedded commas/newlines using a real CSV parser.
@@ -173,12 +173,13 @@ H2,00:00:05,00:00:15,ALL,"Good collective press"
 ### Import UX and behavior
 
 1. Coach selects a match and a CSV file through the app.
-2. Parse and validate all records; display preview, resolved recording/player references and row-specific errors. Provide a sample/template CSV and stable recording keys and exported membership UUIDs.
+2. Show each distinct video reference and its row count. The coach chooses from available recordings in the match and resolves all references before confirmation. Display the resolved recording title, player references and row-specific errors. Validate timestamps against the chosen recording. Titles and filenames can guide the choice, and only exact stable keys are selected automatically.
 3. Coach confirms import. Repeat authoritative validation on the server. Commit all rows and their assignments atomically (or reject the entire import). Use a bounded file/row limit appropriate to a team and Worker CPU budget; report the limits in the UI and documentation.
 4. Guard against repeated submission/network retry creating duplicate notes, e.g. an idempotency key scoped to the match/import. Do not silently overwrite existing notes. Default import behavior: append; replacement, if ever implemented, must be explicit and confirmed.
 5. Coach can create, edit and delete individual notes and assignments manually, without streaming video. Players are read-only.
+6. Staff may select individual notes or all visible filtered notes and move them to an available recording in the same match. Apply each move to the whole selection atomically. Preserve note IDs, start and end times, text and audience assignments. Return every selected note whose range exceeds the target duration and make no changes in that case. The individual note editor supports the same recording change.
 
-Do not store the CSV as the live source of truth. Store normalized notes/assignments in PostgreSQL. No need to retain original CSV files in cloud storage after successful import. Phase 4 uses server-side preview and confirmation, with up to 32 KiB and 50 rows per import, up to 20 recipients per row, and 4,000 characters of feedback per note. The confirmation receipt is match-scoped and rejects reuse of its ID with different CSV content.
+Do not store the CSV as the live source of truth. Store normalized notes/assignments in PostgreSQL. No need to retain original CSV files in cloud storage after successful import. Phase 4 uses server-side preview and confirmation, with up to 32 KiB and 50 rows per import, up to 20 recipients per row, and 4,000 characters of feedback per note. The confirmation receipt is match-scoped and rejects reuse of its ID with different CSV content or mapping choices. Store only the resolved internal recording ID on each note.
 
 ## 8. Player experience
 
@@ -286,7 +287,7 @@ Use a documented `/api/v1` namespace and ordinary JSON/HTTP contracts. Example r
 | `/teams/{teamId}/matches` | List/create/read/edit; publish/archive/restore/delete actions |
 | Match recordings | Add/name/reorder recordings; playback authorization; initiate restoration |
 | Upload sessions | Initiate, sign parts, resume/list parts, complete, abort |
-| Match notes | Authorized list, coach CRUD, CSV preview/commit |
+| Match notes | Authorized list, coach CRUD and bulk recording changes, CSV mapping/preview/commit |
 | Storage | Environment/team usage, reserved capacity, coach cleanup status |
 | Health/version | Minimal deployment identification and health; no secrets |
 
@@ -340,7 +341,7 @@ Use a documented `/api/v1` namespace and ordinary JSON/HTTP contracts. Example r
 | A05 | Direct multipart upload with interrupted part and reload/reselection | Progress; only needed parts retransmitted; successful completion and original quality |
 | A06 | Two concurrent upload requests exceed shared environment cap | Transactional reservation prevents overcommit; expired/aborted parts cleaned up |
 | A07 | Valid CSV with multiple players, ALL and quoted text | Normalized data and correct visibility |
-| A08 | Invalid CSV (unknown player/video, time outside duration, malformed row) | Row-specific errors; no partial commit |
+| A08 | Invalid CSV (unknown player, unresolved video reference, time outside mapped recording duration, malformed row) | Row-specific errors and no partial commit |
 | A09 | Import confirmation retried after network interruption | No duplicate records from same operation |
 | A10 | Player opens highlights list without choosing footage | Metadata/notes load; no large video transfer |
 | A11 | Player selects late timestamp in supported H.264 MP4 | Range-seek works without downloading the entire file; uploaded bytes/quality unchanged |
@@ -355,6 +356,7 @@ Use a documented `/api/v1` namespace and ordinary JSON/HTTP contracts. Example r
 | A20 | DEV deployment and smoke test | Real cloud URLs, isolated test data, health/version and safe logs |
 | A21 | Mobile Safari/Chrome and desktop browser playback of supported MP4; unsupported media failure | Usable responsive UI; correct seeks, fullscreen, autoplay fallback and recovery; clear unsupported-media error when detected, no conversion |
 | A22 | Application build/CI from clean checkout | Reproducible build, tests, migrations and deployment guide |
+| A23 | Coach maps several CSV references and moves filtered notes to another recording | Exact stable keys can be overridden. Times, audience and identities survive valid moves. A duration conflict rejects the entire move. |
 
 Run authorization tests for both valid and invalid paths. Mocking R2 alone is not sufficient for declaring video features working. Confirm real DEV multipart, Range behavior, signed URL/CORS behavior, upload cleanup, CPU limits, and browser compatibility when external accounts are ready. Mark unavailable live/device tests explicitly as pending rather than successful.
 
@@ -364,9 +366,10 @@ Run authorization tests for both valid and invalid paths. Mocking R2 alone is no
 2. **Vertical video proof of concept:** authenticated team-scoped match/recording, private R2 multipart upload, seekable browser playback, deletion and quota cleanup. Verify actual cloud behavior before expanding. Accounts and initial owner setup may be necessary for this live gate.
 3. **Accounts and clubs:** establish parent teams, categories, role enforcement and roster management.
 4. **Matches and analysis:** manage category matches, ordered recordings and draft/publication. CSV fixture/template, preview/validation, import, manual edit/delete, player assignment visibility.
+   - **Phase 4.1, flexible video mapping and note reassignment:** map external CSV references to existing recordings and move notes with atomic validation.
 5. **Player playback:** full match, manual/auto highlights, cross-video transitions, URL renewal, mobile/PWA polish.
 6. **Retention/restoration:** quota reconciliation, archive cron, restore with stable IDs/checksum, failure recovery.
-7. **Release:** integration/regression tests, deployment docs, safe logs, DEV validation, PROD readiness report.
+7. **Release:** integration and regression tests, DEV load tests for Worker CPU, CSV imports and concurrent users, deployment docs, safe logs and PROD readiness report.
 
 Each milestone must build and have clear tests. No need to build optional features before V1 acceptance.
 

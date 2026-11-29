@@ -1,6 +1,8 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { PGlite } from '@electric-sql/pglite';
-import { afterAll, beforeAll, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import app from '../../backend/src';
+import type { ImportPreview, Note } from '../../shared/contracts/matches';
 import { parseNotesCsv } from '../../backend/src/matches/csv';
 
 const db = new PGlite();
@@ -176,4 +178,142 @@ it('validates CSV again, commits atomically, deduplicates retries and scopes not
     await expect(matches(coach, null, 'list')).rejects.toMatchObject({ code: '42501' });
     await expect(db.query('select * from match_imports')).rejects.toMatchObject({ code: '42501' });
   } finally { await db.exec('reset role'); }
+});
+
+async function readyRecording(match: string, recording: string, durationMs: number, title: string) {
+  const { row } = await uploads<{ row: Upload }>(match, recording, 'reserve', { ...reserve('GOPR0012.mp4', 10, 1000), durationMs, title });
+  await available(match, recording, row, `part-${recording}`);
+}
+
+it('validates reference mappings and mapping-aware import retries through the match API', async () => {
+  const match = await makeMatch();
+  const otherMatch = await makeMatch();
+  const full = id(60);
+  const short = id(61);
+  const foreign = id(62);
+  const pending = id(63);
+  await readyRecording(match, full, 5000, 'First Half');
+  await readyRecording(match, short, 1500, 'First Half');
+  await readyRecording(otherMatch, foreign, 8000, 'Full match');
+  await uploads(match, pending, 'reserve', reserve('pending.mp4', 10, 1000));
+  const stable = short.replaceAll('-', '').toUpperCase();
+  const csv = `Video,Start,End,Players,Note
+"Camera 1, غرب",00:00:00,00:00:03,${firstM},Long note
+"Camera 1, غرب",00:00:00,00:00:01,ALL,Shared angle
+First Half,00:00:00,00:00:01,ALL,Same title on two recordings
+GOPR0012.mp4,00:00:00,00:00:01,ALL,Same filename on two recordings
+${stable},00:00:00,00:00:01,ALL,Existing stable key`;
+  const mappings = [
+    { reference: 'Camera 1, غرب', recording: full },
+    { reference: 'First Half', recording: short },
+    { reference: 'GOPR0012.mp4', recording: full },
+  ];
+
+  const env = { APP_ENV: 'local', SUPABASE_URL: 'https://fixture.supabase.co', SUPABASE_PUBLISHABLE_KEY: 'fixture-publishable',
+    SUPABASE_SERVER_SECRET_KEY: 'fixture-server-key' };
+  vi.stubGlobal('fetch', vi.fn(async (input: URL, init: RequestInit) => {
+    if (input.pathname === '/auth/v1/user') {
+      const payload = new Headers(init.headers).get('authorization')?.split('.')[1];
+      return Response.json({ id: JSON.parse(Buffer.from(payload!, 'base64url').toString()).sub });
+    }
+    expect(input.pathname).toBe('/rest/v1/rpc/app_match_analysis');
+    const { p_actor, p_team, p_category, p_match, p_action, p_data } = JSON.parse(String(init.body));
+    expect({ p_team, p_category, p_match }).toEqual({ p_team: team, p_category: category, p_match: match });
+    try { return Response.json(await analysis(p_actor, p_match, p_action, p_data)); }
+    catch (cause) {
+      const error = cause as Error & { code: string };
+      return Response.json({ message: error.message }, { status: Number(error.code.slice(2)) || 500 });
+    }
+  }));
+  function request(action: string, data: object, actor = coach) {
+    const claims = { sub: actor, iss: `${env.SUPABASE_URL}/auth/v1`, aud: 'authenticated', exp: Date.now() / 1000 + 600 };
+    return app.request(`/api/v1/teams/${team}/categories/${category}/matches/${match}/csv/${action}`, {
+      method: 'POST', headers: { Authorization: `Bearer a.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.b`,
+        'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    }, env);
+  }
+
+  try {
+    const unresolved = await (await request('preview', { csv })).json() as ImportPreview;
+    expect(unresolved.valid).toBe(false);
+    expect(unresolved.rows.map((row) => row.recording)).toEqual([null, null, null, null, short]);
+    expect(unresolved.rows[2]?.errors[0]).toContain('Choose an available recording');
+    expect((await request('preview', { csv, mappings: [...mappings, mappings[0]] })).status).toBe(422);
+    expect((await request('preview', { csv, mappings: [{ reference: 'Absent', recording: full }] })).status).toBe(422);
+    expect((await request('preview', { csv, mappings }, first)).status).toBe(403);
+    expect((await request('import', { csv, mappings, importId: id(64) }, outsider)).status).toBe(403);
+
+    const valid = await (await request('preview', { csv, mappings })).json() as ImportPreview;
+    expect(valid.valid).toBe(true);
+    expect(valid.rows.map((row) => row.recording)).toEqual([full, full, short, full, short]);
+    expect(valid.rows.every((row) => row.recordingTitle === 'First Half')).toBe(true);
+    const override = { reference: stable, recording: full };
+    const preview = await (await request('preview', { csv, mappings: [...mappings, override] })).json() as ImportPreview;
+    expect(preview.rows.at(-1)?.recording).toBe(full);
+
+    const importId = id(64);
+    for (const target of [short, foreign, pending]) {
+      const invalid = await (await request('import', { csv, importId,
+        mappings: [{ ...mappings[0], recording: target }, ...mappings.slice(1)] })).json() as ImportPreview;
+      expect(invalid.valid).toBe(false);
+      expect(invalid.rows[0]?.errors[0]).toContain(target === short ? 'ends after' : 'Choose an available recording');
+      expect(await analysis(coach, match, 'list')).toEqual([]);
+    }
+    expect(await (await request('import', { csv, importId, mappings })).json()).toEqual({ imported: 5, replayed: false });
+    expect(await (await request('import', { csv, importId, mappings: [...mappings].reverse() })).json()).toEqual({ imported: 5, replayed: true });
+    expect((await request('import', { csv, importId, mappings: [...mappings, override] })).status).toBe(409);
+    const notes = await analysis<Note[]>(coach, match, 'list');
+    expect(notes).toHaveLength(5);
+    expect(notes).toEqual(expect.arrayContaining([
+      expect.objectContaining({ recording: full, text: 'Long note', players: [{ id: firstM, name: 'First Player' }] }),
+      expect.objectContaining({ recording: short, text: 'Existing stable key', audience: 'category' }),
+    ]));
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it('atomically moves notes while preserving timelines, historical assignments and player visibility', async () => {
+  const [match, otherMatch] = await Promise.all([makeMatch(), makeMatch()]);
+  const source = id(70);
+  const short = id(71);
+  const next = id(72);
+  const foreign = id(73);
+  await readyRecording(match, source, 6000, 'Original');
+  await readyRecording(match, short, 1500, 'Short');
+  await readyRecording(match, next, 6000, 'Alternate');
+  await readyRecording(otherMatch, foreign, 6000, 'Other match');
+  const assigned = { recording: source, startMs: 1000, endMs: 3000, audience: 'assigned', players: [firstM, secondM], text: 'Personal feedback' };
+  const shared = { recording: source, startMs: 200, endMs: 500, audience: 'category', players: [], text: 'Team feedback' };
+  const a = await analysis<{ id: string }>(coach, match, 'save', assigned);
+  const b = await analysis<{ id: string }>(coach, match, 'save', shared);
+  const c = await analysis<{ id: string }>(coach, otherMatch, 'save', { ...shared, recording: foreign });
+  await matches(coach, match, 'publish');
+  await db.query('update category_memberships set active = false where category_id = $1 and membership_id = $2', [category, secondM]);
+  const before = await analysis<Note[]>(coach, match, 'list');
+  const move = (recording: string, notes = [a.id, b.id], actor = coach, scope = category, club = team) =>
+    sql('select app_move_match_notes($1,$2,$3,$4,$5,$6) as value', actor, club, scope, match, recording, notes);
+
+  expect(await move(short)).toEqual({ conflicts: [{ id: a.id, endMs: 3000 }], durationMs: 1500 });
+  await expect(move(foreign)).rejects.toMatchObject({ message: 'RECORDING_UNAVAILABLE' });
+  await expect(move(next, [a.id, c.id])).rejects.toMatchObject({ message: 'NOTE_NOT_FOUND' });
+  await expect(move(next, [a.id, b.id], first)).rejects.toMatchObject({ message: 'MATCH_SCOPE_REQUIRED' });
+  await expect(move(next, [a.id, b.id], coach, otherCategory)).rejects.toMatchObject({ message: 'MATCH_SCOPE_REQUIRED' });
+  await expect(move(next, [a.id, b.id], outsider, awayCategory, otherTeam)).rejects.toMatchObject({ message: 'MATCH_SCOPE_REQUIRED' });
+  expect(await analysis(coach, match, 'list')).toEqual(before);
+
+  expect(await move(next)).toEqual({ moved: 2 });
+  expect(await analysis(coach, match, 'list', { recording: next })).toEqual(before.map((note) => ({ ...note, recording: next })));
+  expect(await analysis(first, match, 'list')).toEqual(before.map((note) => ({ ...note, recording: next, players: [] })));
+  await expect(analysis(second, match, 'list')).rejects.toMatchObject({ message: 'MATCH_SCOPE_REQUIRED' });
+  expect(await move(next)).toEqual({ moved: 0 });
+
+  expect(await analysis(coach, match, 'save', { ...assigned, id: a.id, recording: short })).toMatchObject({ errors: [expect.stringContaining('duration')] });
+  expect(await analysis(coach, match, 'save', { ...assigned, id: a.id })).toMatchObject({ id: a.id, errors: [] });
+  const current = await analysis<Note[]>(coach, match, 'list');
+  expect(current.find((note) => note.id === a.id)).toEqual(before.find((note) => note.id === a.id));
+  await db.query('update category_memberships set active = true where category_id = $1 and membership_id = $2', [category, secondM]);
+
+  await db.exec('set role authenticated');
+  try { await expect(move(next)).rejects.toMatchObject({ code: '42501' }); }
+  finally { await db.exec('reset role'); }
 });

@@ -675,6 +675,32 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/MatchNoteId' }
         default: { $ref: '#/components/responses/AccountError' }
+  /api/v1/teams/{teamId}/categories/{categoryId}/matches/{matchId}/notes/change-recording:
+    parameters:
+      - { $ref: '#/components/parameters/TeamId' }
+      - { $ref: '#/components/parameters/CategoryId' }
+      - { $ref: '#/components/parameters/MatchId' }
+    post:
+      operationId: changeMatchNoteRecording
+      summary: Atomically move selected notes to an available recording in the same match as category staff.
+      description: Preserves note IDs, offsets, text and audience assignments.
+      security: [{ AppBearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MatchNoteRecordingChange' }
+      responses:
+        '200':
+          description: Number of notes moved, or the full list of duration conflicts when zero notes were moved.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MatchNoteRecordingResult' }
+        '403': { $ref: '#/components/responses/AccountError' }
+        '404': { $ref: '#/components/responses/AccountError' }
+        '409': { $ref: '#/components/responses/AccountError' }
+        '422': { $ref: '#/components/responses/AccountError' }
+        default: { $ref: '#/components/responses/AccountError' }
   /api/v1/teams/{teamId}/categories/{categoryId}/matches/{matchId}/notes/{noteId}:
     parameters:
       - { $ref: '#/components/parameters/TeamId' }
@@ -683,7 +709,7 @@ paths:
       - { $ref: '#/components/parameters/MatchNoteId' }
     patch:
       operationId: updateMatchNote
-      summary: Edit an analysis note as category staff, including after publication.
+      summary: Edit an analysis note as category staff, including after publication. A different recording must be available in the same match.
       security: [{ AppBearer: [] }]
       requestBody:
         required: true
@@ -727,7 +753,7 @@ paths:
       - { $ref: '#/components/parameters/MatchId' }
     post:
       operationId: previewMatchImport
-      summary: Resolve recording IDs, timestamps and recipients. Validate without saving notes.
+      summary: Apply explicit video mappings or exact stable keys and validate the resulting note ranges.
       security: [{ AppBearer: [] }]
       requestBody:
         required: true
@@ -748,7 +774,7 @@ paths:
       - { $ref: '#/components/parameters/MatchId' }
     post:
       operationId: confirmMatchImport
-      summary: Revalidate and atomically append notes as category staff, using a match-local idempotency key.
+      summary: Revalidate selected recordings, offsets and recipients and atomically append notes as category staff.
       security: [{ AppBearer: [] }]
       requestBody:
         required: true
@@ -1032,18 +1058,56 @@ components:
       properties:
         items: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/MatchNote' } }
         next: { type: [string, 'null'], format: uuid }
+    MatchNoteRecordingChange:
+      type: object
+      additionalProperties: false
+      required: [recording, notes]
+      properties:
+        recording: { type: string, format: uuid, description: Available target recording in the same match. }
+        notes: { type: array, minItems: 1, maxItems: 500, uniqueItems: true, items: { type: string, format: uuid } }
+    MatchNoteRecordingResult:
+      oneOf:
+        - type: object
+          required: [moved]
+          properties:
+            moved: { type: integer, minimum: 0, maximum: 500 }
+        - type: object
+          required: [conflicts, durationMs]
+          properties:
+            durationMs: { type: integer, minimum: 1, description: Target recording duration in milliseconds. }
+            conflicts:
+              type: array
+              minItems: 1
+              maxItems: 500
+              items:
+                type: object
+                required: [id, endMs]
+                properties:
+                  id: { type: string, format: uuid }
+                  endMs: { type: integer, minimum: 1 }
     MatchCsv:
       type: object
       required: [csv]
       properties:
-        csv: { type: string, description: 'UTF-8 CSV (32 KiB, 1–50 notes, 20 recipients per row, optional BOM).' }
+        csv: { type: string, description: 'UTF-8 CSV (32 KiB, 1–50 notes, 20 recipients per row, optional BOM). Video accepts any non-empty reference.' }
+        mappings:
+          type: array
+          maxItems: 50
+          description: Provide at most one entry per case-sensitive reference. An explicit mapping overrides the exact stable-key match. All targets must be available in the current match.
+          items:
+            type: object
+            additionalProperties: false
+            required: [reference, recording]
+            properties:
+              reference: { type: string, minLength: 1, description: Video cell text after trimming surrounding whitespace. }
+              recording: { type: string, format: uuid }
     MatchCsvConfirmation:
       allOf:
         - $ref: '#/components/schemas/MatchCsv'
         - type: object
           required: [importId]
           properties:
-            importId: { type: string, format: uuid, description: Reuse this key with the identical CSV when retrying confirmation. }
+            importId: { type: string, format: uuid, description: Reuse this key with the identical CSV and mapping choices when retrying confirmation. }
     MatchImportPreview:
       type: object
       required: [valid, rows]

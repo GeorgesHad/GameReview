@@ -4,8 +4,8 @@ import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod/mini';
 import type { ZodMiniType } from 'zod/mini';
 import { entityId } from '../../../shared/contracts/accounts';
-import { csvImportInput, csvPreviewInput, matchInput, maxCsvBytes, noteInput, orderInput, parseTimestamp, recordingInput, recordingTitle, timestamp } from '../../../shared/contracts/matches';
-import type { ImportResult, MatchDetail, MatchSummary, Note, Page, Player } from '../../../shared/contracts/matches';
+import { csvImportInput, csvPreviewInput, matchInput, maxCsvBytes, noteInput, noteRecordingInput, orderInput, parseTimestamp, recordingInput, recordingTitle, timestamp } from '../../../shared/contracts/matches';
+import type { ImportResult, MatchDetail, MatchSummary, Note, NoteRecordingResult, Page, Player } from '../../../shared/contracts/matches';
 import { authConfig } from '../accounts/routes';
 import { verifySupabaseUser } from '../accounts/supabase';
 import { ApiError } from '../error';
@@ -14,7 +14,7 @@ import { r2Config, storageLimit } from '../video-poc/config';
 import { R2VideoStore } from '../video-poc/r2';
 import { VideoService } from '../video-poc/service';
 import type { VideoRow } from '../video-poc/supabase';
-import { exportCsv, noteColumns, parseNotesCsv } from './csv';
+import { exportCsv, importContent, noteColumns, parseNotesCsv } from './csv';
 import { MatchRepository, MatchUploadRepository } from './repository';
 
 export const matchRoutes = new Hono<AppEnv>();
@@ -33,8 +33,8 @@ function limit(maxSize: number) {
   return bodyLimit({ maxSize, onError: () => { throw new ApiError(413, 'REQUEST_TOO_LARGE', 'The request is too large.'); } });
 }
 const metadataBody = limit(32_768);
-// JSON escapes may take more bytes than the CSV content limit.
-const csvBody = limit(maxCsvBytes * 3);
+// Mapping keys can repeat the CSV text in the request. Allow for JSON escaping of both.
+const csvBody = limit(maxCsvBytes * 12 + 4096);
 
 function id(value: string | undefined) {
   const parsed = entityId.safeParse(value);
@@ -165,6 +165,12 @@ matchRoutes.get(notes, async (c) => {
   return c.json(page(await db.analysis<Note[]>('list', { recording: filter('recording'), player: filter('player'), after: filter('after'), at: time })));
 });
 
+matchRoutes.post(`${notes}/change-recording`, metadataBody, async (c) => {
+  const db = await matchRepository(c);
+  const data = await input(c, noteRecordingInput);
+  return c.json(await db.changeNoteRecording<NoteRecordingResult>(data.recording, data.notes));
+});
+
 for (const method of ['POST', 'PATCH'] as const) {
   const path = method === 'POST' ? notes : `${notes}/:noteId`;
   matchRoutes.on(method, path, metadataBody, async (c) => {
@@ -191,13 +197,14 @@ async function digest(csv: string) {
 
 matchRoutes.post(`${csv}/preview`, csvBody, async (c) => {
   const db = await matchRepository(c);
-  const { csv } = await input(c, csvPreviewInput);
-  return c.json(await db.analysis<ImportResult>('preview', { rows: parseNotesCsv(csv) }));
+  const { csv, mappings } = await input(c, csvPreviewInput);
+  return c.json(await db.analysis<ImportResult>('preview', { rows: parseNotesCsv(csv, mappings) }));
 });
 matchRoutes.post(`${csv}/import`, csvBody, async (c) => {
   const db = await matchRepository(c);
-  const { csv, importId } = await input(c, csvImportInput);
-  const result = await db.analysis<ImportResult>('import', { importId, rows: parseNotesCsv(csv), sha256: await digest(csv) });
+  const { csv, importId, mappings = [] } = await input(c, csvImportInput);
+  const rows = parseNotesCsv(csv, mappings);
+  const result = await db.analysis<ImportResult>('import', { importId, rows, sha256: await digest(importContent(csv, mappings)) });
   return c.json(result);
 });
 
@@ -213,7 +220,7 @@ matchRoutes.get(`${csv}/:kind`, async (c) => {
   } else if (kind === 'recordings') {
     body = exportCsv(['Video', 'Title', 'Duration'], data.recordings.map((r) => [r.importKey, r.title, timestamp(r.durationMs)]));
   } else if (kind === 'template') {
-    body = exportCsv(noteColumns, [[data.recordings[0]?.importKey ?? 'VIDEO-ID', '00:00:00', '00:00:01', 'ALL', 'Example feedback']]);
+    body = exportCsv(noteColumns, [[data.recordings.find((item) => item.status === 'ready')?.importKey ?? 'First Half', '00:00:00', '00:00:01', 'ALL', 'Example feedback']]);
   } else return c.notFound();
   return c.body(`\uFEFF${body}`, 200, {
     'Content-Type': 'text/csv; charset=utf-8',

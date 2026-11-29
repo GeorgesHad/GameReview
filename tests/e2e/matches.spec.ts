@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { expect, test } from '@playwright/test';
-import type { MatchRecording } from '../../shared/contracts/matches';
+import type { MatchRecording, Note } from '../../shared/contracts/matches';
 
 const team = '8be46735-cf65-4baf-8610-a300114ecf48';
 const category = 'df370e04-e410-4999-86c0-e73c014bbbe2';
@@ -23,12 +23,16 @@ test('recovers a match upload after reload and appends a previewed CSV without l
     competition: null, result: null, venue: null };
   const importKey = 'FIRST_HALF';
   const noteText = 'Close the passing lane';
-  const csv = `Video,Start,End,Players,Note\n${importKey},00:00:01,00:00:02,ALL,${noteText}`;
+  const secondId = 'a58701af-1f73-44fc-ace0-6d039a5860c3';
+  const firstNoteId = 'f02b5031-7bf9-4cd3-a1f8-782001fc254e';
+  const secondNoteId = 'e03b5031-7bf9-4cd3-a1f8-782001fc254e';
+  const csv = `Video,Start,End,Players,Note\nCamera 1,00:00:01,00:00:02,ALL,${noteText}\nCamera 1,00:00:01,00:00:01.25,ALL,Hold shape`;
   let savedFile: Buffer | null = null;
   let recording: MatchRecording | undefined;
   let puts = 0;
   let mediaGets = 0;
-  let imported = false;
+  let importId: string | undefined;
+  let notes: Note[] = [];
 
   await page.route(`${auth}/**`, (route) => route.request().method() === 'OPTIONS'
     ? route.fulfill({ status: 204, headers: cors }) : route.fulfill({ headers: cors, json: user }));
@@ -64,7 +68,13 @@ test('recovers a match upload after reload and appends a previewed CSV without l
     const storage = { limit: 250_000_000, used: recording?.status === 'ready' ? clip.length : 0,
       reserved: recording?.status === 'uploading' ? clip.length : 0 };
     if (path === '/storage') return route.fulfill({ json: storage });
-    if (path === `/${match}`) return route.fulfill({ json: { ...item, storage, recordings: recording ? [recording] : [] } });
+    if (path === `/${match}`) {
+      const recordings = recording ? [recording] : [];
+      if (recording?.status === 'ready') recordings.push({
+        ...recording, id: secondId, title: 'Second angle', name: 'second.mp4', importKey: 'SECOND', order: 1, durationMs: 1500,
+      });
+      return route.fulfill({ json: { ...item, storage, recordings } });
+    }
     if (path.endsWith('/recordings')) {
       const data = request.postDataJSON();
       expect(data).toMatchObject({ title: 'First half', size: clip.length, sha256: createHash('sha256').update(clip).digest('hex') });
@@ -78,18 +88,45 @@ test('recovers a match upload after reload and appends a previewed CSV without l
       recording = { ...recording, status: 'ready' };
       return route.fulfill({ json: recording });
     }
-    const note = { id: 'note-fixture', recording: recording?.id, recordingTitle: 'First half', reference: importKey, row: 2,
-      startMs: 1000, endMs: 2000, audience: 'category', players: [], text: noteText, errors: [] };
+    const rows = [
+      { id: firstNoteId, startMs: 1000, endMs: 2000, text: noteText },
+      { id: secondNoteId, startMs: 1000, endMs: 1250, text: 'Hold shape' },
+    ] as const;
     if (path.endsWith('/players')) return route.fulfill({ json: [] });
-    if (path.endsWith('/notes')) return route.fulfill({ json: { items: imported ? [note] : [], next: null } });
+    if (path.endsWith('/notes')) {
+      const filter = new URL(request.url()).searchParams.get('recording');
+      return route.fulfill({ json: { items: notes.filter((note) => !filter || note.recording === filter), next: null } });
+    }
     if (path.endsWith('/preview')) {
-      expect(request.postDataJSON()).toEqual({ csv });
-      return route.fulfill({ json: { valid: true, rows: [note] } });
+      const selected = request.postDataJSON()?.mappings?.[0]?.recording;
+      expect(request.postDataJSON()).toMatchObject({ csv });
+      return route.fulfill({ json: { valid: !!selected, rows: rows.map((row, index) => ({
+        ...row, recording: selected ?? null, recordingTitle: selected ? 'First half' : null, reference: 'Camera 1', row: index + 2,
+        audience: 'category', players: [], errors: selected ? [] : ['Choose an available recording'],
+      })) } });
     }
     if (path.endsWith('/import')) {
-      expect(request.postDataJSON()).toMatchObject({ csv, importId: expect.stringMatching(/^[a-f\d-]{36}$/) });
-      imported = true;
-      return route.fulfill({ json: { imported: 1, replayed: false } });
+      const data = request.postDataJSON();
+      expect(data).toMatchObject({ csv, importId: expect.stringMatching(/^[a-f\d-]{36}$/),
+        mappings: [{ reference: 'Camera 1', recording: recording?.id }] });
+      if (!importId) {
+        importId = data.importId;
+        notes = rows.map((row) => ({ ...row, recording: recording!.id, audience: 'category', players: [] }));
+        return route.abort();
+      }
+      expect(data.importId).toBe(importId);
+      return route.fulfill({ json: { imported: 2, replayed: true } });
+    }
+    if (path.endsWith('/notes/change-recording')) {
+      const data = request.postDataJSON();
+      expect(data.recording).toBe(secondId);
+      if (data.notes.length === 2) {
+        expect(data.notes).toEqual([firstNoteId, secondNoteId]);
+        return route.fulfill({ json: { conflicts: [{ id: firstNoteId, endMs: 2000 }], durationMs: 1500 } });
+      }
+      expect(data.notes).toEqual([secondNoteId]);
+      notes = notes.map((note) => note.id === secondNoteId ? { ...note, recording: secondId } : note);
+      return route.fulfill({ json: { moved: 1 } });
     }
     return route.fulfill({ status: 404 });
   });
@@ -114,13 +151,35 @@ test('recovers a match upload after reload and appends a previewed CSV without l
   expect(puts).toBe(1);
   await page.getByText('Import analysis CSV', { exact: true }).click();
   await page.getByLabel('UTF-8 notes CSV').setInputFiles({ buffer: Buffer.from(csv), name: 'notes.csv', mimeType: 'text/csv' });
-  await page.getByRole('button', { name: 'Preview CSV' }).click();
-  await expect(page.getByRole('cell', { name: noteText })).toBeVisible();
-  await expect(page.getByRole('cell', { name: 'All category players' })).toBeVisible();
-  expect(imported).toBe(false);
+  const camera = page.getByRole('combobox', { name: /Camera 1.*2 notes/ });
+  await expect(camera).toHaveValue('');
+  await expect(page.getByRole('button', { name: 'Confirm and append notes' })).toHaveCount(0);
+  await camera.selectOption(recording!.id);
+  await page.getByRole('button', { name: 'Validate mappings' }).click();
+  await expect(page.getByRole('cell', { name: 'First half', exact: true })).toHaveCount(2);
+  expect(notes).toHaveLength(0);
   await page.getByRole('button', { name: 'Confirm and append notes' }).click();
-  await expect(page.getByText('1 note imported.')).toBeVisible();
-  await expect(page.getByText(noteText, { exact: true })).toBeVisible();
+  await expect(camera).toBeDisabled();
+  await page.getByRole('button', { name: 'Retry confirmation' }).click();
+  await expect(page.getByText('2 notes imported.')).toBeVisible();
+
+  await page.getByRole('combobox', { name: 'Filter by recording' }).selectOption(recording!.id);
+  await page.getByRole('button', { name: 'Filter notes' }).click();
+  await page.getByRole('button', { name: 'Select all visible notes' }).click();
+  await expect(page.getByText('2 selected', { exact: true })).toBeVisible();
+  await page.getByRole('combobox', { name: 'Target recording' }).selectOption(secondId);
+  await page.getByRole('button', { name: 'Change recording' }).click();
+  await expect(page.getByRole('alert')).toContainText(`${noteText} · ends 00:00:02`);
+  expect(notes.every((note) => note.recording === recording!.id)).toBe(true);
+  await page.getByRole('button', { name: 'Clear selection' }).click();
+  await page.getByRole('checkbox', { name: 'Select note Hold shape' }).check();
+  await page.getByRole('combobox', { name: 'Target recording' }).selectOption(secondId);
+  await page.getByRole('button', { name: 'Change recording' }).click();
+  await expect(page.getByText('1 note moved.')).toBeVisible();
+  await expect(page.getByText('Hold shape', { exact: true })).toHaveCount(0);
+  await page.getByRole('combobox', { name: 'Filter by recording' }).selectOption(secondId);
+  await page.getByRole('button', { name: 'Filter notes' }).click();
+  await expect(page.getByText('Hold shape', { exact: true })).toBeVisible();
   expect(mediaGets).toBe(0);
   await expect(page.locator('video')).toHaveCount(0);
 });

@@ -12,11 +12,12 @@ const errors: Record<string, string> = {
   MATCH_INCOMPLETE: 'Finish or remove each intended recording before publishing. At least one ready recording is required.',
   DRAFT_REQUIRED: 'Unpublish this match before adding or removing recordings.',
   RECORDING_LIMIT: 'This match already has the maximum of 24 recordings.',
+  RECORDING_UNAVAILABLE: 'Choose an available recording from this match.',
   RECORDING_NOT_FOUND: 'This recording was not found in the match.',
   RECORDING_NOTES_CHANGED: 'The number of associated notes changed. Refresh the match and confirm deletion again.',
   RECORDING_ORDER_CHANGED: 'The recordings changed. Refresh the match and try again.',
   NOTE_NOT_FOUND: 'This note was not found in the match.',
-  IMPORT_ID_REUSED: 'This import was already confirmed with different content. Preview this CSV again.',
+  IMPORT_ID_REUSED: 'This import was already confirmed with a different CSV or recording mapping. Preview this CSV again.',
 };
 
 export class MatchRepository {
@@ -30,6 +31,10 @@ export class MatchRepository {
 
   analysis<T>(action: string, data: object = {}) {
     return this.rpc<T>('app_match_analysis', { ...this.scope, p_action: action, p_data: data });
+  }
+
+  changeNoteRecording<T>(recording: string, notes: string[]) {
+    return this.rpc<T>('app_move_match_notes', { ...this.scope, p_recording: recording, p_notes: notes });
   }
 
   uploads<T>(id: string, action: string, data: object = {}) {

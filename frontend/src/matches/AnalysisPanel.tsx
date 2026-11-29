@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
-import { parseTimestamp, timestamp } from '../../../shared/contracts/matches';
-import type { MatchDetail, Note, Page, Player } from '../../../shared/contracts/matches';
+import { maxRecordingChanges, parseTimestamp, timestamp } from '../../../shared/contracts/matches';
+import type { MatchDetail, Note, NoteRecordingResult, Page, Player } from '../../../shared/contracts/matches';
 import { applicationApi } from '../application/api';
 import { send } from './api';
 import { CsvPanel } from './CsvPanel';
@@ -19,6 +19,11 @@ export function AnalysisPanel({ path, match, staff, refresh }: {
   const [revision, setRevision] = useState(0);
   const [editing, setEditing] = useState<Note | 'new'>();
   const [busy, setBusy] = useState(false);
+  const [selected, setSelected] = useState(new Set<string>());
+  const [conflicts, setConflicts] = useState<Extract<NoteRecordingResult, { conflicts: unknown }>>();
+  const visible = page?.items ?? [];
+  const chosen = visible.filter((note) => selected.has(note.id));
+  const targets = recordings.filter((item) => item.status === 'ready');
 
   useEffect(() => {
     if (!staff) return;
@@ -50,8 +55,11 @@ export function AnalysisPanel({ path, match, staff, refresh }: {
     const at = params.get('at');
     if (at && parseTimestamp(at) === null) { setError('Use HH:MM:SS or HH:MM:SS.mmm.'); return; }
     setError('');
-    if (params.toString() !== filter) setPage(undefined);
-    setFilter(params.toString());
+    if (params.toString() !== filter) {
+      setPage(undefined);
+      clearSelection();
+      setFilter(params.toString());
+    }
   }
 
   async function next(after: string) {
@@ -63,11 +71,54 @@ export function AnalysisPanel({ path, match, staff, refresh }: {
     finally { setBusy(false); }
   }
 
+  function clearSelection() {
+    setSelected(new Set());
+    setConflicts(undefined);
+  }
+
+  function toggle(note: string) {
+    setConflicts(undefined);
+    setSelected((current) => {
+      const next = new Set(current);
+      if (next.has(note)) next.delete(note);
+      else next.add(note);
+      return next;
+    });
+  }
+
+  async function changeRecording(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const recording = new FormData(event.currentTarget).get('target');
+    if (!recording || !chosen.length) return;
+    setBusy(true);
+    setError('');
+    setMessage('');
+    setConflicts(undefined);
+    try {
+      const result = await send<NoteRecordingResult>(`${base}/change-recording`, 'POST', {
+        recording, notes: chosen.map((note) => note.id),
+      });
+      if ('conflicts' in result) setConflicts(result);
+      else {
+        clearSelection();
+        setEditing(undefined);
+        saved(result.moved ? `${result.moved} note${result.moved === 1 ? '' : 's'} moved.` : 'Selected notes are already on that recording.');
+      }
+    } catch (cause) { setError((cause as Error).message); }
+    finally { setBusy(false); }
+  }
+
   async function remove(note: Note) {
     if (!window.confirm('Permanently delete this analysis note?')) return;
     setBusy(true);
     setError('');
-    try { await send(`${base}/${note.id}`, 'DELETE'); setEditing(undefined); saved('Note deleted.'); }
+    try {
+      await send(`${base}/${note.id}`, 'DELETE');
+      setSelected((current) => new Set([...current].filter((id) => id !== note.id)));
+      setConflicts(undefined);
+      setEditing(undefined);
+      saved('Note deleted.');
+    }
     catch (cause) { setError((cause as Error).message); }
     finally { setBusy(false); }
   }
@@ -91,8 +142,35 @@ export function AnalysisPanel({ path, match, staff, refresh }: {
       <label className="lab-label">At timestamp<input name="at" className="lab-input" placeholder="HH:MM:SS" maxLength={12} /></label>
       <button className="lab-button" disabled={busy}>Filter notes</button>
     </form>
+    {staff && !!visible.length && <div className="space-y-3 border-t border-white/15 pt-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <button className="lab-button" disabled={busy || visible.length > maxRecordingChanges}
+          onClick={() => { setSelected(new Set(visible.map((note) => note.id))); setConflicts(undefined); }}>Select all visible notes</button>
+        <button className="lab-button" disabled={busy || !chosen.length} onClick={clearSelection}>Clear selection</button>
+        <span aria-live="polite">{chosen.length} selected</span>
+      </div>
+      {visible.length > maxRecordingChanges && <p>Select up to {maxRecordingChanges} notes or narrow the filters.</p>}
+      {!!chosen.length && <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => void changeRecording(event)}>
+        <label className="lab-label">Target recording<select className="lab-input" name="target" required defaultValue="" disabled={busy}
+          onChange={() => setConflicts(undefined)}>
+          <option value="">Choose an available recording</option>
+          {targets.map((item) => <option key={item.id} value={item.id}>{item.title} · {timestamp(item.durationMs)}</option>)}
+        </select></label>
+        <button className="lab-button lab-primary" disabled={busy || !targets.length}>Change recording</button>
+      </form>}
+      {conflicts && <div role="alert" className="lab-error">
+        <p>No notes moved. These notes end after the target duration ({timestamp(conflicts.durationMs)}).</p>
+        <ul className="list-disc pl-5">{conflicts.conflicts.map(({ id, endMs }) =>
+          <li key={id}>{visible.find((note) => note.id === id)?.text.slice(0, 100) ?? id} · ends {timestamp(endMs)}</li>)}</ul>
+      </div>}
+    </div>}
     {!page ? !error && <p role="status">Loading notes…</p> : page.items.length ? <ul className="divide-y divide-white/15">
       {page.items.map((note) => <li key={note.id} className="space-y-2 break-words py-3">
+        {staff && <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={selected.has(note.id)} onChange={() => toggle(note.id)}
+            disabled={busy || (!selected.has(note.id) && chosen.length >= maxRecordingChanges)}
+            aria-label={`Select note ${note.text.slice(0, 80)}`} />Select note
+        </label>}
         <p className="font-semibold">{recordings.find((item) => item.id === note.recording)?.title ?? 'Recording'} · {timestamp(note.startMs)} – {timestamp(note.endMs)}</p>
         <p className="text-sm text-[#b9c7bc]">{note.audience === 'category' ? 'All category players' : staff ? note.players.map((player) => player.name).join(', ') : 'Assigned to you'}</p>
         <p className="whitespace-pre-wrap">{note.text}</p>
@@ -103,7 +181,7 @@ export function AnalysisPanel({ path, match, staff, refresh }: {
       </li>)}
     </ul> : <p>No analysis notes match this view.</p>}
     {page?.next && <button className="lab-button" disabled={busy} onClick={() => void next(page.next!)}>More notes</button>}
-    {staff && <CsvPanel path={`${path}/csv`} imported={saved} />}
+    {staff && <CsvPanel path={`${path}/csv`} recordings={recordings} imported={saved} />}
   </section>;
 }
 
@@ -150,7 +228,8 @@ function NoteForm({ path, players, recordings, note, close, saved }: {
   return <form className="space-y-3 rounded-lg border border-white/20 p-4" onSubmit={(event) => void save(event)}>
     <h3 className="font-semibold">{note ? 'Edit analysis note' : 'New analysis note'}</h3>
     <label className="lab-label">Recording<select className="lab-input" name="recording" defaultValue={note?.recording} required>
-      {recordings.map((item) => <option key={item.id} value={item.id}>{item.title} ({timestamp(item.durationMs)})</option>)}
+      {recordings.filter((item) => !note || item.id === note.recording || item.status === 'ready')
+        .map((item) => <option key={item.id} value={item.id}>{item.title} ({timestamp(item.durationMs)})</option>)}
     </select></label>
     <div className="flex flex-wrap gap-3">
       <label className="lab-label">Start<input className="lab-input" name="start" placeholder="HH:MM:SS" defaultValue={note && timestamp(note.startMs)} maxLength={12} required /></label>
@@ -166,7 +245,7 @@ function NoteForm({ path, players, recordings, note, close, saved }: {
           <input type="checkbox" checked={selected.has(player.id)} onChange={() => toggle(player.id)} />{player.name}{player.username && ` (@${player.username})`}
         </label>)}
         {departed.map((player) => <label key={player.id} className="flex items-center gap-2">
-          <input type="checkbox" checked onChange={() => toggle(player.id)} />{player.name} (inactive in this category, remove to save)
+          <input type="checkbox" checked onChange={() => toggle(player.id)} />{player.name} (previously assigned, inactive in this category)
         </label>)}
       </div>
     </fieldset>}

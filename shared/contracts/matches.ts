@@ -17,6 +17,12 @@ export const orderInput = z.strictObject({ ids: z.array(entityId).check(z.maxLen
 export const maxCsvBytes = 32_768;
 export const maxImportRows = 50;
 export const maxImportRecipients = 20;
+export const maxRecordingChanges = 500;
+export const noteRecordingInput = z.strictObject({
+  recording: entityId,
+  notes: z.array(entityId).check(z.minLength(1), z.maxLength(maxRecordingChanges),
+    z.refine((ids) => new Set(ids.map((id) => id.toLowerCase())).size === ids.length)),
+});
 export const noteInput = z.strictObject({
   recording: entityId,
   startMs: z.int().check(z.minimum(0), z.maximum(86_400_000)),
@@ -25,7 +31,11 @@ export const noteInput = z.strictObject({
   players: z.array(entityId),
   text: text(4000),
 });
-export const csvPreviewInput = z.strictObject({ csv: z.string().check(z.minLength(1), z.maxLength(maxCsvBytes)) });
+const recordingMapping = z.strictObject({ reference: text(maxCsvBytes), recording: entityId });
+export const csvPreviewInput = z.strictObject({
+  csv: z.string().check(z.minLength(1), z.maxLength(maxCsvBytes)),
+  mappings: z.optional(z.array(recordingMapping).check(z.maxLength(maxImportRows))),
+});
 export const csvImportInput = z.strictObject({ ...csvPreviewInput.shape, importId: entityId });
 
 export type MatchMetadata = z.infer<typeof matchInput>;
@@ -38,6 +48,8 @@ export type MatchDetail = MatchSummary & { recordings: MatchRecording[]; storage
 export type Player = { id: string; name: string; username: string | null };
 export type NoteInput = z.infer<typeof noteInput>;
 export type Note = Omit<NoteInput, 'players'> & { id: string; players: Pick<Player, 'id' | 'name'>[] };
+export type RecordingMapping = z.infer<typeof recordingMapping>;
+export type NoteRecordingResult = { moved: number } | { conflicts: { id: string; endMs: number }[]; durationMs: number };
 export type ImportRow = {
   row: number; recording: string | null; recordingTitle: string | null; reference: string;
   startMs: number | null; endMs: number | null; audience: NoteInput['audience'];
