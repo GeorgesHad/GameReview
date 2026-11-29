@@ -37,6 +37,7 @@ export const csvPreviewInput = z.strictObject({
 });
 export const csvImportInput = z.strictObject({ ...csvPreviewInput.shape, importId: entityId });
 
+export type MatchScope = { teamId: string; categoryId: string };
 export type MatchMetadata = z.infer<typeof matchInput>;
 export type MatchSummary = MatchMetadata & { id: string; status: 'draft' | 'published' | 'archived'; deleting: boolean };
 export type StorageTotals = { used: number; reserved: number; limit: number };

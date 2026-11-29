@@ -152,6 +152,8 @@ To move existing notes, apply **Filter by video**, select individual notes or **
 
 Automated checks exercise real Chromium playback against a local Range server, auth and provider simulations, and PostgreSQL authorization and atomic deletion. In one throttled local run, two one-second highlights at 220 and 65 seconds used about 7 MB from an 87.7 MB fixture. For a larger local bandwidth check, supply an approximately four-minute fast-start H.264 MP4 via `PLAYBACK_RANGE_MP4` and run `npm run test:e2e -- tests/e2e/playback.spec.ts`. Live R2 transfer and physical-device results are recorded separately.
 
+The Phase 5 navigation and layout follow-up ships with the regular Worker deployment. After deployment, reopen a match from another category, including an older bookmarked link. Verify that changing category returns to its match list. Try player highlights and a coach preview in portrait, landscape and fullscreen. The inline player uses normal page scrolling. Fullscreen fits the video around the controls and keeps the controls reachable on very short screens.
+
 ## Prepare DEV and PROD data services
 
 ### Supabase projects and initial owner

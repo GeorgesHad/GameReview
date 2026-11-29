@@ -1,3 +1,4 @@
+import type { MatchScope } from '../../../shared/contracts/matches';
 import type { NewRecording } from '../../../shared/contracts/video-poc';
 import { serverHeaders, supabaseFetch } from '../accounts/supabase';
 import type { AuthConfig } from '../accounts/supabase';
@@ -24,6 +25,28 @@ export class MatchRepository {
   constructor(private readonly config: AuthConfig, private readonly scope: {
     p_actor: string; p_team: string; p_category: string; p_match: string | null;
   }) {}
+
+  static async resolveScope(config: AuthConfig, actor: string, match: string): Promise<MatchScope> {
+    const unavailable = new ApiError(404, 'MATCH_NOT_FOUND', 'This match was not found or is no longer available.');
+    const url = new URL(`${config.url}/rest/v1/matches`);
+    url.search = new URLSearchParams({
+      id: `eq.${match}`, select: 'team_id,category_id,status,deleting_at', limit: '1',
+    }).toString();
+    const response = await supabaseFetch(url, { headers: serverHeaders(config.secretKey) });
+    if (!response.ok) throw new ApiError(502, 'MATCH_DATABASE_FAILED', 'Could not open this match. Try again.');
+    const [row] = await response.json() as { team_id: string; category_id: string; status: string; deleting_at: string | null }[];
+    if (!row) throw unavailable;
+
+    // The lookup is internal. Disclose the scope only after the same category check as a scoped detail request.
+    const args = { p_actor: actor, p_team: row.team_id, p_category: row.category_id };
+    const db = new MatchRepository(config, { ...args, p_match: match });
+    const role = await db.rpc<string>('app_match_role', { ...args, p_write: false }).catch((error: unknown) => {
+      if (error instanceof ApiError && error.status === 403) throw unavailable;
+      throw error;
+    });
+    if (role === 'player' && (row.status !== 'published' || row.deleting_at)) throw unavailable;
+    return { teamId: row.team_id, categoryId: row.category_id };
+  }
 
   matches<T>(action: string, data: object = {}) {
     return this.rpc<T>('app_matches', { ...this.scope, p_action: action, p_data: data });

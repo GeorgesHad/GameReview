@@ -168,3 +168,28 @@ describe('username and directory cases', () => {
     } });
   });
 });
+
+describe('legacy match links', () => {
+  const scope = `/api/v1/matches/${member}/scope`;
+  const match = (status: string, deleting_at: string | null = null) => Response.json([{ team_id: team, category_id: category, status, deleting_at }]);
+
+  it('returns the authorized team and category for a visible match', async () => {
+    const fetch = provider(verified(), match('published'), Response.json('player'));
+    expect(await (await request(scope)).json()).toEqual({ teamId: team, categoryId: category });
+    expect(new URL(String(fetch.mock.calls[1]?.[0])).searchParams.get('id')).toBe(`eq.${member}`);
+    expect(outbound(fetch, 2)).toMatchObject({ path: '/rest/v1/rpc/app_match_role', body: {
+      p_actor: actor, p_team: team, p_category: category, p_write: false,
+    } });
+  });
+
+  it('does not disclose missing, out-of-scope or player-invisible matches', async () => {
+    provider(verified(), Response.json([]), verified(), match('draft'), Response.json('player'),
+      verified(), match('published', '2026-11-29T00:00:00Z'), Response.json('player'),
+      verified(), match('published'), rejected('MATCH_SCOPE_REQUIRED'));
+    for (let index = 0; index < 4; index++) {
+      const response = await request(scope);
+      expect(response.status).toBe(404);
+      expect(await response.json()).toMatchObject({ error: { code: 'MATCH_NOT_FOUND' } });
+    }
+  });
+});

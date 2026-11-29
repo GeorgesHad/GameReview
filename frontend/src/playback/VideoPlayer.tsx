@@ -121,7 +121,7 @@ export function VideoPlayer({ path, recordings, notes = [], mode, initialRecordi
   const time = Math.max(start, Math.min(end, player.time));
 
   return <>
-    <section ref={container} className={`lab-panel video-player space-y-3 ${expanded ? 'video-expanded' : ''}`}>
+    <section ref={container} className={`lab-panel video-player ${expanded ? 'video-expanded' : ''}`}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-lg font-semibold break-words">{active?.title ?? (mode === 'highlights' ? 'My highlights' : 'Match videos')}</h3>
         <div className="flex flex-wrap gap-2">
@@ -130,7 +130,7 @@ export function VideoPlayer({ path, recordings, notes = [], mode, initialRecordi
             : active && <button className="lab-button" onClick={stop}>Stop video</button>}
         </div>
       </div>
-      {mode !== 'highlights' && <label className="lab-label">Video<select className="lab-input max-w-full" value={active?.id ?? ''}
+      {mode !== 'highlights' && <label className="lab-label video-setting">Video<select className="lab-input max-w-full" value={active?.id ?? ''}
         onChange={(event) => choose({ clip: { recording: event.target.value, start: 0 } }, mode !== 'preview')}>
         <option value="" disabled>Select a video</option>
         {recordings.map((recording) => <option key={recording.id} value={recording.id}>{recording.title}</option>)}
@@ -155,7 +155,7 @@ export function VideoPlayer({ path, recordings, notes = [], mode, initialRecordi
           <button className="lab-button" disabled={!ready} onClick={() => session.current?.seek((video.current?.currentTime ?? 0) - 10)}>−10 s</button>
           <button className="lab-button" disabled={!ready} onClick={() => session.current?.seek((video.current?.currentTime ?? 0) + 10)}>+10 s</button>
           <span className="text-sm tabular-nums">{stamp(player.time)} / {stamp(player.duration || active.durationMs / 1000)}</span>
-          <label className="lab-label">Speed<select className="lab-input" value={speed} onChange={(event) => {
+          <label className="lab-label video-setting">Speed<select className="lab-input" value={speed} onChange={(event) => {
             const rate = Number(event.target.value);
             const media = video.current!;
             media.defaultPlaybackRate = rate;
@@ -163,7 +163,7 @@ export function VideoPlayer({ path, recordings, notes = [], mode, initialRecordi
             setSpeed(rate);
           }}>{speeds.map((rate) => <option key={rate} value={rate}>{rate}×</option>)}</select></label>
           <button className="lab-button" onClick={() => { video.current!.muted = !muted; setMuted(!muted); }}>{muted ? 'Unmute' : 'Mute'}</button>
-          <label className="lab-label">Volume<input type="range" className="h-9 w-24 accent-[#c3f27d]" min={0} max={1} step={0.05} value={volume}
+          <label className="lab-label video-setting">Volume<input type="range" className="h-9 w-24 accent-[#c3f27d]" min={0} max={1} step={0.05} value={volume}
             onChange={(event) => { video.current!.volume = event.target.valueAsNumber; setVolume(event.target.valueAsNumber); }} /></label>
         </div>
       </>}

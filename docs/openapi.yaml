@@ -384,6 +384,30 @@ paths:
       responses:
         '204': { description: No recording remains for this owner and ID. }
         default: { $ref: '#/components/responses/DevError' }
+  /api/v1/matches/{matchId}/scope:
+    parameters:
+      - { $ref: '#/components/parameters/MatchId' }
+    get:
+      operationId: resolveMatchScope
+      summary: Resolve the team and category for a legacy match link.
+      security: [{ AppBearer: [] }]
+      responses:
+        '200':
+          description: Scope of a match visible to the signed-in account.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [teamId, categoryId]
+                properties:
+                  teamId: { type: string, format: uuid }
+                  categoryId: { type: string, format: uuid }
+        '404':
+          description: The match is missing or unavailable to this account.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        default: { $ref: '#/components/responses/AccountError' }
   /api/v1/teams/{teamId}/categories/{categoryId}/matches:
     parameters:
       - { $ref: '#/components/parameters/TeamId' }

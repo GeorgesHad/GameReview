@@ -1,20 +1,27 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import type { MatchDetail, MatchMetadata, MatchSummary, Page, StorageTotals } from '../../../shared/contracts/matches';
-import { applicationApi } from '../application/api';
+import { applicationApi, ApplicationRequestError } from '../application/api';
 import { RecordingPanel } from './RecordingPanel';
 import { AnalysisPanel } from './AnalysisPanel';
 import { send } from './api';
 import { PlayerReview } from './PlayerReview';
 import { Capacity } from './Capacity';
+import { categoryKey, matchHref, teamKey, unavailableMatchList } from './navigation';
 
-export function MatchWorkspace({ base, staff, matchId }: { base: string; staff: boolean; matchId: string | undefined }) {
+export function MatchWorkspace({ team, category, staff, matchId, userId, restored, notice }: {
+  team: string; category: string; staff: boolean; matchId: string | undefined; userId: string; restored: boolean; notice: boolean;
+}) {
+  const base = `/teams/${team}/categories/${category}/matches`;
   return matchId
-    ? <MatchDetails path={`${base}/${encodeURIComponent(matchId)}`} staff={staff} />
-    : <MatchList base={base} staff={staff} />;
+    ? <MatchDetails path={`${base}/${encodeURIComponent(matchId)}`} href={matchHref(matchId, team, category)}
+      staff={staff} team={team} category={category} userId={userId} restored={restored} />
+    : <MatchList base={base} team={team} category={category} staff={staff} notice={notice} />;
 }
 
-function MatchList({ base, staff }: { base: string; staff: boolean }) {
+function MatchList({ base, team, category, staff, notice }: {
+  base: string; team: string; category: string; staff: boolean; notice: boolean;
+}) {
   const [page, setPage] = useState<Page<MatchSummary>>();
   const [storage, setStorage] = useState<StorageTotals>();
   const [error, setError] = useState('');
@@ -39,11 +46,12 @@ function MatchList({ base, staff }: { base: string; staff: boolean }) {
 
   return <section className="lab-panel space-y-4">
     <h2 className="text-xl font-semibold">{staff ? 'Matches' : 'Match review'}</h2>
+    {notice && <p role="status">The previously open match is no longer available.</p>}
     {storage && <Capacity storage={storage} />}
     {error && <p className="lab-error" role="alert">{error}</p>}
     {!page ? !error && <p role="status">Loading matches…</p> : page.items.length ? <ul className="divide-y divide-white/15">
       {page.items.map((item) => <li key={item.id} className="flex flex-wrap items-baseline justify-between gap-2 py-3">
-        <a className="lab-link break-words" href={`/app/matches/${item.id}`}>{item.opponent}</a>
+        <a className="lab-link break-words" href={matchHref(item.id, team, category)}>{item.opponent}</a>
         <span>{item.date}{item.result && ` · ${item.result}`}{item.competition && ` · ${item.competition}`}{staff && ` · ${item.deleting ? 'Cleanup pending' : item.status}`}</span>
       </li>)}
     </ul> : <p>{staff ? 'No matches in this category.' : 'No published matches in this category.'}</p>}
@@ -51,13 +59,15 @@ function MatchList({ base, staff }: { base: string; staff: boolean }) {
     {staff && <details><summary className="lab-link cursor-pointer">Create match</summary>
       <MatchForm submit={async (value) => {
         const created = await send<MatchSummary>(base, 'POST', value);
-        window.location.assign(`/app/matches/${created.id}`);
+        window.location.assign(matchHref(created.id, team, category));
       }} />
     </details>}
   </section>;
 }
 
-function MatchDetails({ path, staff }: { path: string; staff: boolean }) {
+function MatchDetails({ path, href, staff, team, category, userId, restored }: {
+  path: string; href: string; staff: boolean; team: string; category: string; userId: string; restored: boolean;
+}) {
   const [match, setMatch] = useState<MatchDetail>();
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
@@ -67,10 +77,20 @@ function MatchDetails({ path, staff }: { path: string; staff: boolean }) {
 
   useEffect(() => {
     const controller = new AbortController();
-    void applicationApi<MatchDetail>(path, { signal: controller.signal }).then(setMatch)
-      .catch((cause: Error) => { if (!controller.signal.aborted) setError(cause.message); });
+    void applicationApi<MatchDetail>(path, { signal: controller.signal }).then((detail) => {
+      if (controller.signal.aborted) return;
+      window.sessionStorage.setItem(teamKey, team);
+      window.sessionStorage.setItem(categoryKey, category);
+      window.history.replaceState({ ...window.history.state, openedMatch: { userId, href } }, '', href);
+      setMatch(detail);
+    }).catch((cause: Error) => {
+      if (controller.signal.aborted) return;
+      if (restored && revision === 0 && cause instanceof ApplicationRequestError && cause.status === 404 && cause.code === 'MATCH_NOT_FOUND') {
+        window.location.replace(unavailableMatchList);
+      } else setError(cause.message);
+    });
     return () => controller.abort();
-  }, [path, revision]);
+  }, [path, href, team, category, userId, restored, revision]);
 
   async function publication(action: 'publish' | 'unpublish') {
     setBusy(true);

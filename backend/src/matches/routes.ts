@@ -83,6 +83,12 @@ function page<T extends { id: string }>(rows: T[]): Page<T> {
   return { items, next: rows.length > items.length ? items.at(-1)!.id : null };
 }
 
+matchRoutes.get('/matches/:matchId/scope', async (c) => {
+  const config = authConfig(c);
+  const actor = await verifySupabaseUser(config, c.req.header('Authorization'));
+  return c.json(await MatchRepository.resolveScope(config, actor, id(c.req.param('matchId'))));
+});
+
 matchRoutes.get(base, async (c) => {
   const after = c.req.query('after');
   return c.json(page(await (await repository(c, after)).matches<MatchSummary[]>('list')));

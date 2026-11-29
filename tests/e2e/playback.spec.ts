@@ -54,14 +54,17 @@ async function rangeServer(file: string, throttle: boolean) {
   };
 }
 
-async function setup(page: Page, origin: string, durationMs = 6000, large = false) {
+async function setup(page: Page, origin: string, durationMs = 6000, large = false, role: 'player' | 'coach' = 'player') {
   const jwtHeader = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
   const access = `${jwtHeader}.${Buffer.from(JSON.stringify({ sub: user.id, exp: Date.now() / 1000 + 1800 })).toString('base64url')}.fixture`;
   const signed: string[] = [];
   const summary = { id: match, opponent: 'Green Rovers', date: '2026-11-29', status: 'published', deleting: false,
     competition: 'Cup', result: '2–1', venue: 'home' };
   const recordings = [{ id: second, title: 'Second half', order: 2 }, { id: first, title: 'First half', order: 1 }]
-    .map((item) => ({ ...item, durationMs, status: 'ready' }));
+    .map((item) => ({
+      ...item, durationMs, status: 'ready', name: 'fixture.mp4', size: 31298, sha256: 'a'.repeat(64),
+      importKey: `VIDEO_${item.order}`, busyUntil: null, expiresAt: null,
+    }));
   const notes = [
     { id: 'note-3', startMs: 1000, endMs: 1600, recording: second, audience: 'category', text: 'Press together' },
     { id: 'note-2', startMs: large ? 220_000 : 2300, endMs: large ? 221_000 : 2900, recording: first, audience: 'assigned', text: 'Late run' },
@@ -76,7 +79,7 @@ async function setup(page: Page, origin: string, durationMs = 6000, large = fals
   await page.route('**/api/v1/auth/password', (route) => route.fulfill({ json: { access_token: access, refresh_token: 'fixture-refresh' } }));
   await page.route('**/api/v1/me', (route) => route.fulfill({ json: {
     userId: user.id, displayName: 'Player', username: 'player', videoLabTeamId: null,
-    teams: [{ id: team, name: 'Green FC', role: 'player', categories: [{ id: category, name: 'Senior' }, { id: secondCategory, name: 'Cup side' }] }],
+    teams: [{ id: team, name: 'Green FC', role, categories: [{ id: category, name: 'Senior' }, { id: secondCategory, name: 'Cup side' }] }],
   } }));
   await page.route(`**${root}/**`, async (route) => {
     const url = new URL(route.request().url());
@@ -87,6 +90,7 @@ async function setup(page: Page, origin: string, durationMs = 6000, large = fals
     if (url.pathname === `${base}/${match}/notes`) {
       return route.fulfill({ json: url.searchParams.has('after') ? { items: notes.slice(1), next: null } : { items: notes.slice(0, 1), next: 'note-3' } });
     }
+    if (url.pathname === `${base}/${match}/players`) return route.fulfill({ json: [] });
     const playback = /\/recordings\/([^/]+)\/playback$/.exec(url.pathname)?.[1];
     if (playback) {
       signed.push(playback);
@@ -101,7 +105,7 @@ async function setup(page: Page, origin: string, durationMs = 6000, large = fals
   await page.getByRole('button', { name: 'Sign in' }).click();
   await expect(page.getByText(/2–1.*Cup/)).toBeVisible();
   await page.getByRole('link', { name: 'Green Rovers' }).click();
-  await expect(page.getByRole('heading', { name: 'My notes (3)' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: role === 'coach' ? 'Recordings' : 'My notes (3)' })).toBeVisible();
   return signed;
 }
 
@@ -175,6 +179,50 @@ test('plays manual and automatic highlights, advances full match video, and supp
     await expect(page.getByText('No published matches in this category.')).toBeVisible();
   } finally { await media.close(); }
 });
+
+for (const role of ['player', 'coach'] as const) {
+  test(`fits the ${role} video controls in portrait, landscape and fullscreen`, async ({ page }) => {
+    const media = await rangeServer('tests/fixtures/video-poc.mp4', false);
+    try {
+      await setup(page, media.origin, 6000, false, role);
+      if (role === 'coach') await page.getByRole('button', { name: 'Preview video' }).first().click();
+      else await page.getByRole('button', { name: /Late run/ }).click();
+      await expect(page.getByLabel('Video position')).toBeEnabled();
+      const card = page.locator('.video-player');
+      const viewport = page.getByLabel('Video viewport');
+      const playerFits = () => card.evaluate((element) => ({
+        horizontal: element.scrollWidth - element.clientWidth, vertical: element.scrollHeight - element.clientHeight,
+      }));
+      const lastControl = role === 'coach' ? page.getByRole('slider', { name: 'Volume' })
+        : page.getByRole('button', { name: 'Next highlight' });
+      for (const [width, height] of [[390, 720], [844, 340]] as const) {
+        await page.setViewportSize({ width, height });
+        await page.getByRole('button', { name: 'Zoom in' }).click();
+        await expect(viewport).toHaveCSS('overflow', 'clip');
+        expect(await playerFits()).toEqual({ horizontal: 0, vertical: 0 });
+        await lastControl.scrollIntoViewIfNeeded();
+        await expect(lastControl).toBeInViewport();
+
+        await page.getByRole('button', { name: 'Fullscreen', exact: true }).click();
+        await expect(page.getByRole('button', { name: 'Exit fullscreen' })).toBeVisible();
+        await expect.poll(playerFits).toEqual({ horizontal: 0, vertical: 0 });
+        await expect(lastControl).toBeInViewport();
+        await expect(page.getByLabel('Video position')).toBeEnabled();
+        await page.getByRole('button', { name: 'Exit fullscreen' }).click();
+      }
+
+      // The expanded fallback still allows access to controls on an unusually short screen.
+      await card.evaluate((element) => Object.defineProperty(element, 'requestFullscreen', { value: undefined }));
+      await page.setViewportSize({ width: 760, height: 240 });
+      await page.getByRole('button', { name: 'Fullscreen', exact: true }).click();
+      await expect(card).toHaveClass(/video-expanded/);
+      await lastControl.scrollIntoViewIfNeeded();
+      await expect(lastControl).toBeInViewport();
+      expect((await playerFits()).horizontal).toBe(0);
+      await page.getByRole('button', { name: 'Exit fullscreen' }).click();
+    } finally { await media.close(); }
+  });
+}
 
 test('uses real HTTP ranges when jumping to separate highlights', async ({ page }) => {
   const large = process.env.PLAYBACK_RANGE_MP4;

@@ -38,6 +38,10 @@ Analysis CSV uses Papa Parse for quoting and multiline input. The Worker groups 
 
 The player match page retrieves authorized note pages and sorts them by video order, start time and note ID. Players and coach previews use the same native video player. A player initially has an empty media source. The playback session requests a short-lived grant only when opening a video or recovering an expired source. Each new selection aborts the previous request and removes its event listeners. Same-video jumps reuse the current source. Native events and video-frame callbacks enforce note boundaries and coordinate the next video or note. Initial highlight seeks use a media time fragment and verify the actual position before playing. CSS transforms zoom and pan only the aspect-fitted picture. The player keeps its position, speed and zoom through renewal where supported. Grants and playback state live in memory.
 
+A match link used to carry only its match ID. The browser could attach a saved or default category that belonged to a different match, producing a misleading 404 on startup. New links carry the team and category. Legacy links resolve through an authenticated scope lookup that checks match visibility before returning the IDs. The shell waits for the account and route scope before requesting details. Changing categories from a match opens the list directly. Previously opened history entries that can no longer be restored return to the list with an explanation. Fresh direct links display the usual missing-match or access error.
+
+Fullscreen previously gave the picture up to 65% of the viewport before laying out the controls inside a fixed-height scrolling card. The fullscreen stage now takes the space left by the controls. Inline players grow with their content and the page scrolls normally. The zoomed picture is clipped at the stage edge. Fullscreen retains scrolling when a very short viewport cannot fit the controls and picture together.
+
 ## Requirements review and decisions to validate
 
 | Issue | Decision or validation gate |

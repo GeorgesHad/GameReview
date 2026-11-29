@@ -18,7 +18,7 @@ export async function signOut() {
 }
 
 export class ApplicationRequestError extends Error {
-  constructor(readonly status: number, message: string) { super(message); }
+  constructor(readonly status: number, message: string, readonly code?: string) { super(message); }
 }
 
 export async function applicationResponse(path: string, init: RequestInit = {}) {
@@ -37,7 +37,7 @@ export async function applicationResponse(path: string, init: RequestInit = {}) 
     const data = await response.json().catch(() => null);
     const requestId = response.headers.get('X-Request-ID');
     const message = data?.error?.message ?? 'The request failed. Try again.';
-    throw new ApplicationRequestError(response.status, requestId ? `${message} Request ID: ${requestId}.` : message);
+    throw new ApplicationRequestError(response.status, requestId ? `${message} Request ID: ${requestId}.` : message, data?.error?.code);
   }
   return response;
 }

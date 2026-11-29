@@ -3,6 +3,8 @@ import type { FormEvent } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { minimumPasswordLength, password } from '../../../shared/contracts/accounts';
 import type { Account } from '../../../shared/contracts/accounts';
+import type { MatchScope } from '../../../shared/contracts/matches';
+import { categoryKey, teamKey, unavailableMatchList } from '../matches/navigation';
 import { MatchWorkspace } from '../matches/MatchWorkspace';
 import { videoLabEnabled } from '../video-poc/config';
 import { appAuth, applicationApi, signOut } from './api';
@@ -10,10 +12,14 @@ import { signInWithUsername } from './username-login';
 import { roles, TeamRoster } from './TeamRoster';
 import { CategorySettings, ProfileName } from './CategorySettings';
 
-const teamKey = 'football-review-selected-team';
-const categoryKey = 'football-review-selected-category';
 const overview = '/app';
 const currentPage = window.location.pathname.replace(/\/$/, '');
+const matchId = /^\/app\/matches\/([^/]+)$/.exec(currentPage)?.[1];
+const query = new URLSearchParams(window.location.search);
+const scopeInUrl = query.has('team') || query.has('category');
+const linkScope = scopeInUrl ? {
+  teamId: query.get('team')?.toLowerCase() ?? '', categoryId: query.get('category')?.toLowerCase() ?? '',
+} : undefined;
 
 export default function Application() {
   const [session, setSession] = useState<Session | null | undefined>(undefined);
@@ -68,6 +74,9 @@ function Workspace() {
   const [error, setError] = useState('');
   const [request, setRequest] = useState(0);
   const [selected, setSelected] = useState(() => window.sessionStorage.getItem(teamKey));
+  const [legacyScope, setLegacyScope] = useState<MatchScope>();
+  const [routeError, setRouteError] = useState('');
+  const [opened] = useState<{ userId: string; href: string } | undefined>(() => window.history.state?.openedMatch);
   const [selectedCategory, setSelectedCategory] = useState(() => window.sessionStorage.getItem(categoryKey));
 
   useEffect(() => {
@@ -78,20 +87,44 @@ function Workspace() {
     return () => controller.abort();
   }, [request]);
 
+  const userId = account?.userId;
+  useEffect(() => {
+    if (!userId || !matchId || scopeInUrl) return;
+    const controller = new AbortController();
+    void applicationApi<MatchScope>(`/matches/${encodeURIComponent(matchId)}/scope`, { signal: controller.signal })
+      .then((scope) => { if (!controller.signal.aborted) setLegacyScope(scope); })
+      .catch((cause: Error) => { if (!controller.signal.aborted) setRouteError(cause.message); });
+    return () => controller.abort();
+  }, [userId]);
+
+  const matchScope = matchId ? linkScope ?? legacyScope : undefined;
+  const linkedTeam = account?.teams.find((item) => item.id === matchScope?.teamId);
+  const linkedCategory = linkedTeam?.categories.find((item) => item.id === matchScope?.categoryId);
+  const restored = !!(matchId && userId && opened?.userId === userId &&
+    opened.href === window.location.pathname + window.location.search);
+  const returnToList = restored && !!matchScope && !linkedCategory;
+  useEffect(() => {
+    if (returnToList) window.location.replace(unavailableMatchList);
+  }, [returnToList]);
+
   const refresh = () => { setError(''); setRequest((value) => value + 1); };
   if (error) return <section className="lab-panel space-y-3"><p role="alert" className="lab-error">{error}</p><button className="lab-button" onClick={refresh}>Retry</button></section>;
   if (!account) return <p role="status">Loading your teams…</p>;
-  const team = account.teams.find((item) => item.id === selected) ?? account.teams[0];
-  const category = team?.categories.find((item) => item.id === selectedCategory) ?? team?.categories[0];
+  const team = linkedCategory ? linkedTeam : account.teams.find((item) => item.id === selected) ?? account.teams[0];
+  const category = linkedCategory ?? team?.categories.find((item) => item.id === selectedCategory) ?? team?.categories[0];
   const coach = team?.role === 'coach' || team?.role === 'admin';
   const admin = team?.role === 'admin';
   const nav = [{ path: overview, label: 'Matches' }, { path: '/app/password', label: 'Account' }];
   if (coach && category) nav.splice(1, 0, { path: '/app/members', label: 'Category roster' });
   if (admin) nav.splice(-1, 0, { path: '/app/directory', label: 'Team directory' }, { path: '/app/categories', label: 'Categories' });
   const selectCategory = (id: string) => {
-    setSelectedCategory(id);
+    if (team) window.sessionStorage.setItem(teamKey, team.id);
     window.sessionStorage.setItem(categoryKey, id);
-    if (currentPage.startsWith('/app/matches/')) window.location.assign(overview);
+    if (matchId) window.location.assign(overview);
+    else {
+      setSelected(team?.id ?? null);
+      setSelectedCategory(id);
+    }
   };
 
   return (
@@ -103,8 +136,9 @@ function Workspace() {
           <div className="flex flex-wrap gap-3">
             {account.teams.length > 1 && <label className="lab-label">Active team
               <select className="lab-input" value={team?.id} onChange={(event) => {
-                setSelected(event.target.value); window.sessionStorage.setItem(teamKey, event.target.value);
-                if (currentPage.startsWith('/app/matches/')) window.location.assign(overview);
+                window.sessionStorage.setItem(teamKey, event.target.value);
+                if (matchId) window.location.assign(overview);
+                else setSelected(event.target.value);
               }}>{account.teams.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
             </label>}
             {team && team.categories.length > 1 && <label className="lab-label">Active category
@@ -123,8 +157,16 @@ function Workspace() {
         : currentPage === '/app/members' && team && coach && category ? <TeamRoster key={category.id} team={team} category={category} userId={account.userId} />
         : currentPage === '/app/directory' && team && admin ? <TeamRoster key={team.id} team={team} userId={account.userId} />
         : currentPage === '/app/categories' && team && admin ? <CategorySettings key={team.id} team={team} refreshed={(id) => { if (id) selectCategory(id); refresh(); }} />
-        : category && team && (currentPage === overview || currentPage.startsWith('/app/matches/'))
-          ? <MatchWorkspace key={`${category.id}:${team.role}`} base={`/teams/${team.id}/categories/${category.id}/matches`} staff={coach} matchId={currentPage.split('/')[3]} />
+        : matchId && !linkedCategory ? <section className="lab-panel space-y-3">
+          <a className="lab-link" href={overview}>Back to matches</a>
+          {returnToList ? <p role="status">Opening matches…</p>
+            : routeError || matchScope ? <p role="alert" className="lab-error">
+              {routeError || 'You do not have access to the team and category in this match link.'}
+            </p> : <p role="status">Finding match…</p>}
+        </section>
+        : category && team && (currentPage === overview || matchId)
+          ? <MatchWorkspace key={`${team.id}:${category.id}:${team.role}`} team={team.id} category={category.id}
+            staff={coach} matchId={matchId} userId={account.userId} restored={restored} notice={query.get('notice') === 'match-unavailable'} />
         : <section className="lab-panel space-y-2">
           <h2 className="text-xl font-semibold">{category ? coach ? 'Matches' : 'Match review' : team ? 'No assigned category' : 'No active team'}</h2>
           <p className="text-sm text-[#b9c7bc]">{category ? coach ? 'Match management will appear here.' : 'Published match reviews will appear here.'
