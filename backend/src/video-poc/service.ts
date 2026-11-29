@@ -8,6 +8,16 @@ import type { VideoRepository, VideoRow } from './supabase';
 type Repository = Pick<VideoRepository, 'get' | 'reserve' | 'claim' | 'change' | 'remove'> & Partial<Pick<VideoRepository, 'list' | 'usage'>>;
 type Storage = Pick<R2VideoStore, 'start' | 'parts' | 'signPart' | 'head' | 'complete' | 'signPlayback' | 'abort' | 'abortUnknown' | 'delete'>;
 
+export async function cleanVideoObject(storage: Pick<Storage, 'abort' | 'abortUnknown' | 'delete' | 'head'>, key: string,
+  pending: boolean, providerId: string | null) {
+  if (pending) {
+    if (providerId) await storage.abort(key, providerId);
+    else await storage.abortUnknown(key);
+  }
+  await storage.delete(key);
+  if (await storage.head(key)) throw new VideoError(502, 'DELETE_UNCONFIRMED', 'The video still exists in storage. Retry cleanup.');
+}
+
 function storageKey(row: VideoRow) {
   return row.object_key ?? row.id;
 }
@@ -127,14 +137,8 @@ export class VideoService {
     if (!row) return;
     const claimed = await this.db.claim(row, 'deleting');
     if (!claimed) throw busy();
-    const key = storageKey(claimed);
     try {
-      if (row.status !== 'ready') {
-        if (claimed.upload_id) await this.storage.abort(key, claimed.upload_id);
-        else await this.storage.abortUnknown(key);
-      }
-      await this.storage.delete(key);
-      if (await this.storage.head(key)) throw new VideoError(502, 'DELETE_UNCONFIRMED', 'R2 still reports the recording. Retry deletion.');
+      if (claimed.object_key !== null) await cleanVideoObject(this.storage, storageKey(claimed), row.status !== 'ready', claimed.upload_id);
     } catch (error) {
       await this.db.change(claimed, { busy_until: null });
       throw error;

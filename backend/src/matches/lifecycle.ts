@@ -1,0 +1,89 @@
+import type { AuthConfig } from '../accounts/supabase';
+import type { AppEnv } from '../types';
+import { r2Config, videoConfig } from '../video-poc/config';
+import { R2VideoStore } from '../video-poc/r2';
+import { cleanVideoObject, VideoService } from '../video-poc/service';
+import { VideoRepository } from '../video-poc/supabase';
+import { matchRpc } from './repository';
+
+type AssetJob = {
+  id: string; token: string; key: string; size: number; pending: boolean; recover: boolean; uploadId: string | null;
+};
+type MaintenanceStorage = Pick<R2VideoStore, 'abort' | 'abortUnknown' | 'delete' | 'head'>;
+type JobKind = 'cleanup' | 'verify';
+
+export class RecordingMaintenance {
+  constructor(private readonly db: AuthConfig, private readonly storage: MaintenanceStorage, private readonly requestId: string) {}
+
+  expireMatches() { return matchRpc<number>(this.db, 'app_retention_tick', {}); }
+
+  candidates(kind: JobKind, match: string | null = null) {
+    return matchRpc<string[]>(this.db, 'app_asset_candidates', { p_kind: kind, p_match: match });
+  }
+
+  async run(id: string, kind: JobKind, match: string | null = null) {
+    const job = await matchRpc<AssetJob | null>(this.db, 'app_claim_asset', { p_asset: id, p_kind: kind, p_match: match });
+    if (!job) return 'busy';
+
+    let result: string;
+    try {
+      if (!/^recordings\/[\da-f-]{36}\.mp4$/i.test(job.key)) throw new Error('Unexpected managed object key');
+      if (job.recover || kind === 'verify') {
+        const object = await this.storage.head(job.key);
+        const verified = object?.bytes === job.size && object.type === 'video/mp4';
+        if (kind === 'verify' || verified) {
+          result = !verified ? 'unavailable' : job.recover ? 'recovered' : 'verified';
+        } else {
+          await cleanVideoObject(this.storage, job.key, job.pending, job.uploadId);
+          result = 'deleted';
+        }
+      } else {
+        await cleanVideoObject(this.storage, job.key, job.pending, job.uploadId);
+        result = 'deleted';
+      }
+    } catch {
+      result = 'retry';
+    }
+
+    const finished = await matchRpc<{ finished: true } | null>(this.db, 'app_finish_asset', {
+      p_asset: job.id, p_token: job.token, p_result: result,
+    });
+    if (!finished) return 'busy';
+    const entry = { event: 'recording.maintenance', requestId: this.requestId, assetId: job.id, kind, result };
+    if (result === 'retry' || result === 'unavailable') console.warn(entry);
+    else console.info(entry);
+    return result;
+  }
+}
+
+export async function scheduledMaintenance(env: AppEnv['Bindings']) {
+  if (env.APP_ENV !== 'dev' && env.APP_ENV !== 'prod') return;
+  const requestId = crypto.randomUUID();
+  const config = r2Config(env);
+  const { SUPABASE_URL: url, SUPABASE_PUBLISHABLE_KEY: publishableKey, SUPABASE_SERVER_SECRET_KEY: secretKey } = env;
+  if (!config || !url || !/^https:\/\/[a-z0-9-]+\.supabase\.co$/.test(url) || !publishableKey || !secretKey) {
+    console.warn({ event: 'recording.schedule', requestId, result: 'not_configured', environment: env.APP_ENV });
+    return;
+  }
+
+  const maintenance = new RecordingMaintenance({ url, publishableKey, secretKey }, new R2VideoStore(config, requestId, (key) => key), requestId);
+  try {
+    const archived = await maintenance.expireMatches();
+    for (const kind of ['cleanup', 'verify'] as const) {
+      for (const id of await maintenance.candidates(kind)) {
+        await maintenance.run(id, kind).catch(() => console.warn({ event: 'recording.maintenance', requestId, kind, result: 'database_retry' }));
+      }
+    }
+    const lab = env.APP_ENV === 'dev' ? videoConfig(env) : null;
+    if (lab) {
+      for (const row of await VideoRepository.expired(lab)) {
+        const service = new VideoService(new VideoRepository(lab, row.owner_id), new R2VideoStore(lab, requestId), lab.limit);
+        await service.delete(row.id);
+        console.info({ event: 'recording.maintenance', requestId, kind: 'dev_lab', result: 'deleted' });
+      }
+    }
+    console.info({ event: 'recording.schedule', requestId, archived, environment: env.APP_ENV });
+  } catch {
+    console.warn({ event: 'recording.schedule', requestId, result: 'retry', environment: env.APP_ENV });
+  }
+}

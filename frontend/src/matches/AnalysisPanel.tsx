@@ -165,7 +165,7 @@ export function AnalysisPanel({ path, match, staff, refresh }: {
       <label className="lab-label">At timestamp<input name="at" className="lab-input" placeholder="HH:MM:SS" maxLength={12} /></label>
       <button className="lab-button" disabled={busy}>Filter notes</button>
     </form>
-    {staff && !!visible.length && <div className="note-toolbar">
+    {staff && match.status !== 'archived' && !!visible.length && <div className="note-toolbar">
       <div className="flex flex-wrap items-center gap-2">
         <label className="note-check"><input ref={selectAll} type="checkbox" checked={allSelected}
           disabled={busy || visible.length > maxRecordingChanges}
@@ -192,7 +192,7 @@ export function AnalysisPanel({ path, match, staff, refresh }: {
     </div>}
     {!page ? !error && <p role="status">Loading notes…</p> : page.items.length ? <ul className="space-y-2">
       {page.items.map((note) => <li key={note.id} className="note-card" data-selected={selected.has(note.id)}>
-        {staff && <label className="note-check">
+        {staff && match.status !== 'archived' && <label className="note-check">
           <input type="checkbox" checked={selected.has(note.id)} onChange={() => toggle(note.id)}
             disabled={busy || (!selected.has(note.id) && chosen.length >= maxRecordingChanges)}
             aria-label={`Select note ${note.text.slice(0, 80)}`} />Select note
@@ -207,7 +207,7 @@ export function AnalysisPanel({ path, match, staff, refresh }: {
       </li>)}
     </ul> : <p>No analysis notes match this view.</p>}
     {page?.next && <button className="lab-button" disabled={busy} onClick={() => void next(page.next!)}>More notes</button>}
-    {staff && <CsvPanel path={`${path}/csv`} recordings={recordings} imported={saved} />}
+    {staff && match.status !== 'archived' && <CsvPanel path={`${path}/csv`} recordings={recordings} imported={saved} />}
   </section>;
 }
 

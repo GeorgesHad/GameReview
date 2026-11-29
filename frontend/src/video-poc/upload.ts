@@ -103,21 +103,25 @@ async function transferPart(api: UploadApi, id: string, number: number, blob: Bl
 
 export async function uploadFile(
   file: File,
-  options: { id: string; resume?: Recording; available: number; signal: AbortSignal; report: (label: string, fraction: number) => void; api: UploadApi },
+  options: { id: string; resume?: Recording; restore?: Pick<Recording, 'size' | 'sha256'>; available: number; signal: AbortSignal; report: (label: string, fraction: number) => void; api: UploadApi },
 ) {
-  const { id, resume, available, signal, report, api } = options;
-  if (!/\.mp4$/i.test(file.name) || !file.size) throw new Error('Select a non-empty MP4 recording.');
-  if (resume && file.size !== resume.size) throw new Error('Select the original file. Its size does not match this upload.');
+  const { id, resume, restore, available, signal, report, api } = options;
+  if ((!restore && !/\.mp4$/i.test(file.name)) || !file.size) throw new Error('Select a non-empty MP4 recording.');
+  const original = restore ?? resume;
+  if (original && file.size !== original.size) throw new Error('Select the original file. Its size does not match this upload.');
   if (!resume && file.size > available) throw new Error('This file exceeds available storage. Free space before starting the upload.');
 
   const durationMs = resume?.durationMs ?? await readDuration(file, signal);
   report('Checking file identity', 0);
   const digest = await hashFile(file, signal, (bytes) => report('Checking file identity', bytes / file.size));
-  if (resume && digest !== resume.sha256) throw new Error('Select the original file. Its SHA-256 does not match this upload.');
+  if (original && digest !== original.sha256) throw new Error('Select the original file. Its SHA-256 does not match this upload.');
 
   const data = newRecording.safeParse({ id, name: file.name, size: file.size, durationMs, sha256: digest });
-  if (!resume && !data.success) throw new Error('The file metadata is outside the supported filename, duration or size limits.');
-  const recording = resume ?? await api<Recording>('', { method: 'POST', body: JSON.stringify(data.data), signal });
+  if (!resume && !restore && !data.success) throw new Error('The file metadata is outside the supported filename, duration or size limits.');
+  const recording = resume ?? await api<Recording>(restore ? `/${id}/restore` : '', {
+    method: 'POST', body: JSON.stringify(restore ? { size: file.size, sha256: digest } : data.data), signal,
+  });
+  if (restore && recording.status === 'ready') return recording;
   if (recording.status !== 'uploading') throw new Error('This recording is already being processed. Check the refreshed list.');
   const { completed } = await api<{ completed: number[] }>(`/${id}/parts`, { signal });
   const uploaded = new Set(completed);

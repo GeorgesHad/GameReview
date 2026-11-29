@@ -217,14 +217,14 @@ The free R2 Standard allowance is an account-wide monthly storage/operations all
 - Display used, reserved and available capacity; use actual byte units consistently (decimal GB for provider budget; label GiB explicitly if displayed).
 - Set configurable, conservative per-environment limits whose sum remains below 10 GB, including safety margin. Suggested starting budgets: PROD 9.5 GB, DEV 0.25 GB, 0.25 GB remaining margin. These are policy defaults, not per-team free allowances; adjust explicitly if a recording cannot fit.
 - Reserve declared upload bytes transactionally before issuing upload authority; account for concurrent uploads and incomplete multipart sessions. Verify actual part/object sizes; reject/clean up oversized or invalid uploads. Where provider signing supports it, bind the expected part length/checksum. A browser declaration by itself is not a hard provider-side byte limit.
-- Include all stored objects and active reservations (no double counting of completed bytes already reserved). Reconcile counters with R2 object and multipart state periodically; fail closed if accounting is inconsistent rather than issuing unlimited upload sessions.
+- Include all stored objects and active reservations (no double counting of completed bytes already reserved). Reconcile known generations and multipart state in bounded batches. Keep uncertain generations accounted for and verify provider cleanup before admitting new capacity. Leave unidentified bucket objects for operator review.
 - Shared team usage may be displayed per team, but one overall environment cap must govern all teams. Do not promise each team a separate 10 GB free allocation.
 - No automatic paid upgrade. Application controls reduce risk but cannot guarantee zero R2 charges (out-of-band uploads, orphaned parts, request volume and other account usage can affect billing). Document how the owner checks provider usage and configures available billing alerts.
 
 ### Manual and automatic archiving
 
-- Coach can archive a match manually or select a retention period at publication (proposed choices: never, 7, 14 or 30 days; default manual-only unless owner changes it).
-- Store an absolute expiry timestamp in UTC. Use a Cloudflare scheduled Worker/Cron Trigger for periodic processing; no separate background server. Make work bounded and retryable.
+- Coach can archive a match manually or select a retention period at publication (manual-only by default, or 7, 14 or 30 days).
+- Store an absolute expiry timestamp in UTC. Staff can change or cancel future expiry while the match is published. Expired matches are hidden immediately. Use a Cloudflare scheduled Worker/Cron Trigger for bounded hourly processing; no separate background server. Make work bounded and retryable.
 - Archiving immediately removes player access and deletes the R2 video objects; keep match, recording identities, original file metadata/checksum, notes and assignments. Mark cleanup failures visibly and retry. Do not release storage accounting until deletion has been confirmed.
 - Archived matches are accessible only to coaches. Players must not see archived notes or recordings in lists or direct API requests.
 - Permanent match deletion is a separate, explicitly confirmed action that removes its footage and associated records, with recoverable cleanup handling. Do not confuse archive with hard deletion.
@@ -235,7 +235,7 @@ The free R2 Standard allowance is an account-wide monthly storage/operations all
 2. Coach selects the original local file. Compare original size and SHA-256 digest; name may differ. Calculate digest incrementally in a browser worker or suitable streaming library to avoid buffering the whole file. Show hashing progress when possible.
 3. If the file does not match, reject the restore. V1 does not support replacing a recording with a trimmed, re-encoded or otherwise different file, even if its duration appears identical.
 4. Upload using the standard resumable flow, under a new physical object key or generation. Preserve the original database recording ID, import key, note references and order. Verify completed object metadata before committing availability.
-5. Restore all required recordings; keep the match hidden from players until an coach explicitly republishes it. Set a new retention expiry on republication.
+5. Restore required recordings individually and keep the match hidden from players until a coach explicitly republishes it. Staff can cancel a partial restore and remove its footage while retaining analysis. Choose a fresh retention period on republication.
 
 Client-computed hashes are a correctness check for trusted coach workflows, not proof against a malicious uploader. Verify provider-supported checksum semantics before relying on them; where full-object integrity cannot be independently checked within the free architecture, document that limitation instead of pretending it has been verified server-side. Do not hash GB-sized files inside a Worker.
 

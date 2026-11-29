@@ -17,7 +17,8 @@ export function RecordingPanel({ path, match, staff, refresh }: {
   path: string; match: MatchDetail; staff: boolean; refresh: () => void;
 }) {
   const base = `${path}/recordings`;
-  const editable = staff && match.status !== 'archived';
+  const editable = staff && match.status !== 'archived' && !match.archiving;
+  const restoring = staff && match.status === 'archived' && !match.archiving;
   const draft = editable && match.status === 'draft';
   const storage = match.storage;
   const [message, setMessage] = useState('');
@@ -29,18 +30,19 @@ export function RecordingPanel({ path, match, staff, refresh }: {
   const active = useRef<AbortController | null>(null);
   useEffect(() => () => active.current?.abort(), []);
   useEffect(() => {
-    if (!draft) return;
+    if (!draft && !restoring) return;
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
-  }, [draft]);
+  }, [draft, restoring]);
 
-  async function transfer(event: FormEvent<HTMLFormElement>, resume?: MatchRecording) {
+  async function transfer(event: FormEvent<HTMLFormElement>, item?: MatchRecording) {
     event.preventDefault();
     const form = event.currentTarget;
     const data = new FormData(form);
     const file = data.get('file');
     if (!(file instanceof File) || !file.size) return;
-    if (resume && resume.status !== 'uploading') return;
+    const resume = item?.status === 'uploading' ? item : undefined;
+    const restore = item && (restoring || item.restoration || item.status === 'archived') ? item : undefined;
     const title = String(data.get('title') ?? '').trim();
     const controller = new AbortController();
     active.current = controller;
@@ -50,10 +52,11 @@ export function RecordingPanel({ path, match, staff, refresh }: {
     setProgress({ label: 'Reading recording metadata', fraction: 0 });
     try {
       await uploadFile(file, {
-        id: resume?.id ?? crypto.randomUUID(),
+        id: item?.id ?? crypto.randomUUID(),
+        ...(restore && { restore }),
         ...(resume && { resume: { ...resume, status: 'uploading' } }),
         signal: controller.signal,
-        available: storage ? storage.limit - storage.used - storage.reserved : 0,
+        available: storage ? storage.limit - storage.used - storage.reserved - (storage.cleanup ?? 0) : 0,
         report: (label, fraction) => setProgress({ label, fraction }),
         api: <T,>(route: string, init?: RequestInit) => {
           const body = !route && typeof init?.body === 'string' ? JSON.stringify({ ...JSON.parse(init.body), title }) : init?.body;
@@ -61,7 +64,7 @@ export function RecordingPanel({ path, match, staff, refresh }: {
         },
       });
       form.reset();
-      setMessage('Recording uploaded and verified.');
+      setMessage(restore ? 'Original video restored.' : 'Recording uploaded and verified.');
     } catch (cause) {
       if (controller.signal.aborted) setMessage('Upload paused. Refresh if needed, then select the original file to resume.');
       else setError((cause as Error).message);
@@ -92,15 +95,15 @@ export function RecordingPanel({ path, match, staff, refresh }: {
   function remove(item: MatchRecording) {
     const notes = item.noteCount ?? 0;
     const warning = notes ? ` This also permanently deletes ${notes} associated note${notes === 1 ? '' : 's'}.` : '';
-    if (!window.confirm(`Permanently remove "${item.title}" and release its storage?${warning}`)) return;
+    if (!window.confirm(item.restoration ? 'Remove this restored video? Its notes will be kept.' : `Permanently remove "${item.title}" and release its storage?${warning}`)) return;
     if (preview === item.id) setPreview(undefined);
-    void act(() => send(`${base}/${item.id}`, 'DELETE', { confirm: true, noteCount: notes }), 'Recording removed and storage released.');
+    void act(() => send(`${base}/${item.id}`, 'DELETE', { confirm: true, noteCount: notes }), item.restoration ? 'Restored footage removed. Notes were kept.' : 'Recording removed and storage released.');
   }
 
   return <section className="lab-panel space-y-4">
     <div className="flex flex-wrap items-baseline justify-between gap-3">
       <h2 className="text-xl font-semibold">Recordings</h2>
-      {editable && <button className="lab-button" disabled={busy} onClick={refresh}>Refresh recordings</button>}
+      {(editable || restoring) && <button className="lab-button" disabled={busy} onClick={refresh}>Refresh recordings</button>}
     </div>
     {storage && <Capacity storage={storage} />}
     {error && <p role="alert" className="lab-error">{error}</p>}
@@ -118,7 +121,7 @@ export function RecordingPanel({ path, match, staff, refresh }: {
       const expired = Date.parse(item.expiresAt) <= now;
       return <article key={item.id} className="space-y-3 break-words border-t border-white/15 pt-4">
         <h3 className="text-lg font-semibold">{item.title}</h3>
-        <p className="text-sm text-[#b9c7bc]">{timestamp(item.durationMs)}{staff && ` · ${item.status === 'uploading' && expired ? 'Upload expired' : videoStatus[item.status]}`}</p>
+        <p className="text-sm text-[#b9c7bc]">{timestamp(item.durationMs)}{staff && ` · ${item.status === 'uploading' && expired ? 'Upload expired' : restoring && item.status === 'ready' ? 'Restored' : videoStatus[item.status]}`}</p>
         {staff && <details className="text-sm">
           <summary className="lab-link cursor-pointer">File details</summary>
           <p>{item.name} · {formatBytes(item.size)} ({item.size.toLocaleString()} bytes)</p>
@@ -131,9 +134,9 @@ export function RecordingPanel({ path, match, staff, refresh }: {
           <button className="lab-button" aria-label={`Move ${item.title} later`} disabled={busy || index === match.recordings.length - 1} onClick={() => move(index, 1)}>Move later</button>
           {item.status === 'ready' && <button className="lab-button" disabled={busy} onClick={() => setPreview(item.id)}>Preview video</button>}
           {draft && <button className="lab-button" disabled={busy || leased} onClick={() => remove(item)}>
-            {item.status === 'deleting' ? 'Retry cleanup' : item.status === 'ready' || item.status === 'archived' ? 'Delete recording' : 'Cancel and remove upload'}
+            {item.status === 'deleting' ? 'Retry cleanup' : item.restoration ? 'Remove restored footage' : item.status === 'ready' || item.status === 'archived' ? 'Delete recording' : 'Cancel and remove upload'}
           </button>}
-          {draft && item.status === 'completing' && <button className="lab-button" disabled={busy || leased}
+          {(draft || restoring) && item.status === 'completing' && <button className="lab-button" disabled={busy || leased}
             onClick={() => void act(() => send(`${base}/${item.id}/complete`, 'POST'), 'Recording verified.')}>Retry completion</button>}
         </div>}
         {editable && item.status !== 'deleting' && <details><summary className="lab-link cursor-pointer">Rename recording</summary>
@@ -146,8 +149,15 @@ export function RecordingPanel({ path, match, staff, refresh }: {
             <button className="lab-button" disabled={busy}>Save title</button>
           </form>
         </details>}
-        {draft && item.status === 'uploading' && !expired && <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => void transfer(event, item)}>
-          <label className="lab-label">Original file<input name="file" className="lab-input max-w-full" type="file" accept=".mp4,video/mp4" required /></label>
+        {restoring && item.status === 'deleting' && !match.cleanupPending && <button className="lab-button" disabled={busy || leased} onClick={() => {
+          void act(() => send(`${base}/${item.id}`, 'DELETE', { confirm: true, noteCount: item.noteCount ?? 0 }), 'This video is ready for another restoration.');
+        }}>Retry cleanup</button>}
+        {(draft || restoring) && item.status === 'archived' && <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => void transfer(event, item)}>
+          <label className="lab-label">Original video<input name="file" className="lab-input max-w-full" type="file" required /></label>
+          <button className="lab-button" disabled={busy}>Restore video</button>
+        </form>}
+        {(draft || restoring) && item.status === 'uploading' && !expired && <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => void transfer(event, item)}>
+          <label className="lab-label">Original file<input name="file" className="lab-input max-w-full" type="file" accept={restoring || item.restoration ? undefined : ".mp4,video/mp4"} required /></label>
           <button className="lab-button" disabled={busy}>Resume upload</button>
         </form>}
       </article>;

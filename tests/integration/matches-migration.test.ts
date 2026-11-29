@@ -94,15 +94,15 @@ it('accounts for both upload paths, preserves recording identities and hides inc
   }
   const firstUpload = created ? outcomes[0] : await uploads<{ row: Upload }>(match, rec, 'reserve', reserve('first.mp4', 50));
   expect(await uploads(match, rec, 'reserve', reserve('first.mp4', 50))).toMatchObject({ result: 'existing' });
-  expect(await totals()).toEqual({ used: 0, reserved: 75 });
+  expect(await totals()).toEqual({ used: 0, reserved: 75, cleanup: 0 });
   expect(await sql('select video_poc_reserve($1,$2,$3,\'large.mp4\',26,5000,$4,100) as value', id(25), team, admin, sha256)).toEqual({ result: 'quota' });
   const secondUpload = await uploads<{ row: Upload }>(match, next, 'reserve', reserve('second.mp4', 25));
   await expect(uploads(match, next, 'get', {}, first)).rejects.toMatchObject({ message: 'MATCH_SCOPE_REQUIRED' });
   expect((await available(match, rec, firstUpload.row, 'one')).status).toBe('ready');
-  expect(await totals()).toEqual({ used: 50, reserved: 50 });
+  expect(await totals()).toEqual({ used: 50, reserved: 50, cleanup: 0 });
   await expect(matches(coach, match, 'publish')).rejects.toMatchObject({ message: 'MATCH_INCOMPLETE' });
   expect((await available(match, next, secondUpload.row, 'two')).status).toBe('ready');
-  expect(await totals()).toEqual({ used: 75, reserved: 25 });
+  expect(await totals()).toEqual({ used: 75, reserved: 25, cleanup: 0 });
   const detail = await matches<{ recordings: { id: string; importKey: string }[] }>(coach, match, 'detail');
   const key = detail.recordings[0]!.importKey;
   await matches(coach, match, 'rename', { id: rec, title: 'New title' });
@@ -120,13 +120,13 @@ it('accounts for both upload paths, preserves recording identities and hides inc
   expect(await matches(coach, match, 'delete')).toEqual({ recordingId: next });
   const ready = await uploads<Upload>(match, next, 'get', { cleanup: true });
   const cleanup = await uploads<Upload>(match, next, 'claim', { ...state(ready), status: 'deleting' });
-  expect(await totals()).toEqual({ used: 75, reserved: 25 });
+  expect(await totals()).toEqual({ used: 0, reserved: 25, cleanup: 75 });
   const retry = await uploads<Upload>(match, next, 'change', { ...state(cleanup), busy_until: null });
   expect(retry).toMatchObject({ status: 'deleting', busy_until: null });
   expect(await uploads(match, next, 'remove', state(cleanup))).toBeNull();
   const reclaimed = await uploads<Upload>(match, next, 'claim', { ...state(retry), status: 'deleting' });
   expect(await uploads(match, next, 'remove', state(reclaimed))).toEqual({ removed: true });
-  expect(await totals()).toEqual({ used: 50, reserved: 25 });
+  expect(await totals()).toEqual({ used: 0, reserved: 25, cleanup: 50 });
   expect(await matches(coach, match, 'delete')).toEqual({ recordingId: rec });
 });
 
@@ -347,4 +347,158 @@ it('atomically deletes only selected notes and assignments from authorized draft
   expect(await analysis(second, match, 'list')).toEqual([]);
   expect(await matches(first, match, 'detail')).toMatchObject({ status: 'published', recordings: [{ id: recording }] });
   expect(await sql('select count(*)::int as value from note_assignments where note_id = $1', firstNote.id)).toBe(0);
+});
+
+function finishAsset(asset: string, token: string, result: string) {
+  return sql('select app_finish_asset($1,$2,$3) as value', asset, token, result);
+}
+function claimAsset(asset: string, kind: 'cleanup' | 'verify', match: string | null = null) {
+  return sql<{ id: string; token: string; key: string; recover: boolean; pending: boolean } | null>(
+    'select app_claim_asset($1,$2,$3) as value', asset, kind, match);
+}
+function candidates(kind: string, match: string | null = null) {
+  return sql<string[]>('select app_asset_candidates($1,$2) as value', kind, match);
+}
+async function archive(match: string, action = 'archive', actor = coach, scope = category, club = team, version?: string) {
+  const revision = version ?? (await matches<{ version: string }>(actor, match, 'detail', {}, scope, club)).version;
+  return sql('select app_archive_match($1,$2,$3,$4,$5,$6) as value', actor, club, scope, match, action, revision);
+}
+
+it('archives all generations safely, retains analysis and allows exact-file restoration before explicit republication', async () => {
+  const match = await makeMatch();
+  const rec = id(90);
+  const other = id(91);
+  await readyRecording(match, rec, 6000, 'First half');
+  await readyRecording(match, other, 6000, 'Second half');
+  const input = { recording: rec, startMs: 1000, endMs: 2000, audience: 'assigned', players: [firstM], text: 'Watch the press' };
+  const note = await analysis<{ id: string }>(coach, match, 'save', input);
+  await matches(coach, match, 'publish');
+  expect(await matches(first, match, 'detail')).toMatchObject({ expiresAt: null, status: 'published' });
+  const before = await totals() as { used: number; cleanup: number };
+  await expect(archive(match, 'archive', first)).rejects.toMatchObject({ message: 'MATCH_SCOPE_REQUIRED' });
+  await expect(archive(match, 'archive', coach, otherCategory)).rejects.toMatchObject({ message: 'MATCH_SCOPE_REQUIRED' });
+  await expect(archive(match, 'archive', admin, awayCategory, otherTeam)).rejects.toMatchObject({ message: 'MATCH_SCOPE_REQUIRED' });
+  expect(await archive(match)).toEqual({ pending: true });
+  expect(await archive(match)).toEqual({ pending: true });
+  await expect(matches(first, match, 'detail')).rejects.toMatchObject({ message: 'MATCH_NOT_FOUND' });
+  await expect(analysis(first, match, 'list')).rejects.toMatchObject({ message: 'MATCH_NOT_FOUND' });
+  expect(await matches(coach, match, 'detail')).toMatchObject({ archiving: true, status: 'archived' });
+  expect(await totals()).toMatchObject({ used: before.used - 20, cleanup: before.cleanup + 20 });
+  expect(await matches(coach, null, 'list', { archived: true, search: 'rovers' })).toEqual(expect.arrayContaining([expect.objectContaining({ id: match })]));
+  expect(await matches(coach, null, 'list', { archived: true, search: 'does not exist' })).toEqual([]);
+
+  const asset = await sql<string>("select id as value from recording_assets where recording_id=$1 and status='available'", rec);
+  const [firstClaim, secondClaim] = await Promise.all([claimAsset(asset, 'cleanup', match), claimAsset(asset, 'cleanup', match)]);
+  const job = (firstClaim ?? secondClaim)!;
+  expect([firstClaim, secondClaim].filter(Boolean)).toHaveLength(1);
+  expect(job.key).toBe(`recordings/${rec}.mp4`);
+  await finishAsset(asset, job.token, 'retry');
+  expect(await totals()).toMatchObject({ cleanup: before.cleanup + 20 });
+  expect(await finishAsset(asset, job.token, 'deleted')).toBeNull();
+  // A coach retry can run before the next scheduled backoff.
+  const retry = (await claimAsset(asset, 'cleanup', match))!;
+  await finishAsset(asset, retry.token, 'deleted');
+  expect(await totals()).toMatchObject({ cleanup: before.cleanup + 10 });
+  for (const pending of await candidates('cleanup', match)) {
+    const remaining = (await claimAsset(pending, 'cleanup', match))!;
+    await finishAsset(pending, remaining.token, 'deleted');
+  }
+  expect(await matches(coach, match, 'detail')).toMatchObject({ archiving: false, recordings: [{ id: rec, status: 'archived' }, { id: other, status: 'archived' }] });
+  const notes = await analysis<Note[]>(coach, match, 'list');
+  expect(notes).toMatchObject([{ id: note.id, recording: rec, players: [{ id: firstM }] }]);
+  await analysis(coach, match, 'save', { ...input, id: note.id, text: 'Keep the center closed' });
+
+  const original = { restore: true, size: 10, sha256, name: 'renamed.mp4', cap: 1000 };
+  const preservedVersion = (await matches<{ version: string }>(coach, match, 'detail')).version;
+  await expect(uploads(match, rec, 'reserve', { ...original, sha256: 'b'.repeat(64) })).rejects.toMatchObject({ message: 'RESTORE_FILE_MISMATCH' });
+  await expect(uploads(match, rec, 'reserve', { ...original, size: 11 })).rejects.toMatchObject({ message: 'RESTORE_FILE_MISMATCH' });
+  const created = await uploads<{ result: string; row: Upload & { object_key: string } }>(match, rec, 'reserve', original);
+  expect(created.result).toBe('created');
+  expect(created.row.object_key).not.toBe(job.key);
+  expect(await uploads(match, rec, 'reserve', original)).toMatchObject({ result: 'existing', row: { object_key: created.row.object_key } });
+  await available(match, rec, created.row, 'restored-first');
+  await expect(matches(coach, match, 'publish', { retentionDays: 7 })).rejects.toMatchObject({ message: 'MATCH_INCOMPLETE' });
+  expect(await archive(match, 'cancel', coach, category, team, preservedVersion)).toEqual({ pending: true });
+  const cancelled = (await candidates('cleanup', match))[0]!;
+  const cancelJob = (await claimAsset(cancelled, 'cleanup', match))!;
+  await finishAsset(cancelled, cancelJob.token, 'deleted');
+  const restoredAgain = await uploads<{ row: Upload & { object_key: string } }>(match, rec, 'reserve', original);
+  expect(restoredAgain.row.object_key).not.toBe(created.row.object_key);
+  await expect(archive(match, 'cancel', coach, category, team, preservedVersion)).rejects.toMatchObject({ message: 'MATCH_LIFECYCLE_CHANGED' });
+  expect(await finishAsset(cancelled, cancelJob.token, 'deleted')).toBeNull();
+  await available(match, rec, restoredAgain.row, 'restored-again');
+  const second = await uploads<{ row: Upload }>(match, other, 'reserve', original);
+  await available(match, other, second.row, 'restored-second');
+  await expect(matches(first, match, 'detail')).rejects.toMatchObject({ message: 'MATCH_NOT_FOUND' });
+  await matches(coach, match, 'publish', { retentionDays: 7 });
+  expect(await matches(first, match, 'detail')).toMatchObject({ status: 'published', recordings: [{ id: rec }, { id: other }] });
+  expect(await analysis(first, match, 'list')).toMatchObject([{ id: note.id, recording: rec, text: 'Keep the center closed', players: [] }]);
+  const breakdown = await sql('select app_storage_breakdown($1,$2,$3) as value', coach, team, category);
+  expect(breakdown).toMatchObject({ categories: [{ id: category }], matches: expect.arrayContaining([expect.objectContaining({ id: match, bytes: 20 })]) });
+  await expect(sql('select app_storage_breakdown($1,$2,$3) as value', first, team, category)).rejects.toMatchObject({ message: 'MATCH_SCOPE_REQUIRED' });
+});
+
+it('applies retention before scheduled cleanup and reconciles expired and missing generations', async () => {
+  const [match, abandoned] = await Promise.all([makeMatch(), makeMatch()]);
+  const rec = id(92);
+  const interrupted = id(93);
+  await readyRecording(match, rec, 5000, 'Full');
+  await matches(coach, match, 'publish', { retentionDays: 14 });
+  expect(await matches(first, match, 'detail')).toMatchObject({ expiresAt: expect.any(String) });
+  await matches(coach, match, 'retention', { retentionDays: null });
+  expect(await matches(first, match, 'detail')).toMatchObject({ expiresAt: null });
+  await matches(coach, match, 'retention', { retentionDays: 30 });
+  await db.query("update matches set published_at = now() - interval '8 days', expires_at = now() - interval '1 day' where id = $1", [match]);
+  await expect(matches(first, match, 'playback', { id: rec })).rejects.toMatchObject({ message: 'MATCH_NOT_FOUND' });
+  await expect(analysis(first, match, 'list')).rejects.toMatchObject({ message: 'MATCH_NOT_FOUND' });
+  expect(await matches<Note[]>(first, null, 'list')).not.toEqual(expect.arrayContaining([expect.objectContaining({ id: match })]));
+  await expect(matches(coach, match, 'retention', { retentionDays: 30 })).rejects.toMatchObject({ message: 'MATCH_EXPIRED' });
+  const expiring = await sql<string>('select id as value from recording_assets where recording_id = $1', rec);
+  expect(await claimAsset(expiring, 'verify')).toBeNull();
+  expect(await sql('select app_retention_tick() as value')).toBe(1);
+  expect(await sql('select app_retention_tick() as value')).toBe(0);
+  const [parentAsset] = await candidates('cleanup', match);
+  const archived = (await claimAsset(parentAsset!, 'cleanup', match))!;
+  await finishAsset(archived.id, archived.token, 'deleted');
+  expect(await matches(coach, match, 'delete')).toEqual({ recordingId: rec });
+  const old = await uploads<Upload>(match, rec, 'get', { cleanup: true });
+  const claim = await uploads<Upload>(match, rec, 'claim', { ...state(old), status: 'deleting' });
+  await uploads(match, rec, 'remove', state(claim));
+  expect(await matches(coach, match, 'delete')).toEqual({ recordingId: null });
+
+  const started = await uploads<{ row: Upload }>(abandoned, interrupted, 'reserve', reserve('abandoned.mp4', 10, 1000));
+  const uploading = await uploads<Upload>(abandoned, interrupted, 'change', { ...state(started.row), status: 'uploading', upload_id: 'interrupted-phase6' });
+  await uploads(abandoned, interrupted, 'claim', { ...state(uploading), status: 'completing' });
+  await db.query(`update upload_sessions set created_at = now() - interval '2 days', expires_at = now() - interval '1 day', busy_until = null
+    where provider_upload_id = 'interrupted-phase6'`);
+  const stale = (await candidates('cleanup')).find(Boolean)!;
+  const recovering = (await claimAsset(stale, 'cleanup'))!;
+  expect(recovering).toMatchObject({ recover: true, pending: true, key: `recordings/${interrupted}.mp4` });
+  await finishAsset(stale, recovering.token, 'recovered');
+  expect(await uploads(abandoned, interrupted, 'get')).toMatchObject({ status: 'ready' });
+  await matches(coach, abandoned, 'publish');
+  // Move this generation to the front of the bounded verification queue.
+  await db.query("update recording_assets set verify_after = now() - interval '30 days' where id = $1", [stale]);
+  expect(await candidates('verify')).toEqual([stale]);
+  const verify = (await claimAsset(stale, 'verify'))!;
+  const before = await totals() as { used: number; cleanup: number };
+  await finishAsset(stale, verify.token, 'unavailable');
+  await expect(matches(first, abandoned, 'detail')).rejects.toMatchObject({ message: 'MATCH_NOT_FOUND' });
+  expect(await totals()).toMatchObject({ used: before.used - 10, cleanup: before.cleanup + 10 });
+  expect(await matches(coach, abandoned, 'detail')).toMatchObject({ status: 'archived', cleanupPending: true });
+
+  const expiredMatch = await makeMatch();
+  const unfinished = id(94);
+  const pending = await uploads<{ row: Upload }>(expiredMatch, unfinished, 'reserve', reserve('unfinished.mp4', 10, 1000));
+  await uploads(expiredMatch, unfinished, 'change', { ...state(pending.row), status: 'uploading', upload_id: 'abandoned-phase6' });
+  await db.query(`update upload_sessions set created_at = now() - interval '2 days', expires_at = now() - interval '1 day'
+    where provider_upload_id = 'abandoned-phase6'`);
+  const expiredAsset = await sql<string>('select id as value from recording_assets where recording_id=$1', unfinished);
+  expect(await candidates('cleanup')).toContain(expiredAsset);
+  const abort = (await claimAsset(expiredAsset, 'cleanup'))!;
+  expect(abort).toMatchObject({ pending: true, recover: false, uploadId: 'abandoned-phase6' });
+  const onHold = await totals() as { cleanup: number };
+  await finishAsset(expiredAsset, abort.token, 'deleted');
+  expect(await totals()).toMatchObject({ cleanup: onHold.cleanup - 10 });
+  expect(await uploads(expiredMatch, unfinished, 'get')).toMatchObject({ status: 'archived', object_key: null });
 });

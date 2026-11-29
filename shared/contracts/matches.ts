@@ -13,6 +13,9 @@ export const matchInput = z.strictObject({
   venue: z.nullable(z.enum(['home', 'away', 'neutral'])),
 });
 export const recordingInput = z.strictObject({ ...newRecording.shape, title: recordingTitle });
+export const retentionInput = z.strictObject({ retentionDays: z.nullable(z.union([z.literal(7), z.literal(14), z.literal(30)])) });
+export type RetentionDays = z.infer<typeof retentionInput>['retentionDays'];
+export const restoreInput = z.strictObject({ size: newRecording.shape.size, sha256: newRecording.shape.sha256 });
 export const orderInput = z.strictObject({ ids: z.array(entityId).check(z.maxLength(24)) });
 export const maxCsvBytes = 32_768;
 export const maxImportRows = 50;
@@ -39,10 +42,15 @@ export const csvImportInput = z.strictObject({ ...csvPreviewInput.shape, importI
 
 export type MatchScope = { teamId: string; categoryId: string };
 export type MatchMetadata = z.infer<typeof matchInput>;
-export type MatchSummary = MatchMetadata & { id: string; status: 'draft' | 'published' | 'archived'; deleting: boolean };
-export type StorageTotals = { used: number; reserved: number; limit: number };
+export type MatchSummary = MatchMetadata & { id: string; status: 'draft' | 'published' | 'archived'; deleting: boolean; archiving?: boolean; version?: string; cleanupPending?: boolean; expiresAt?: string | null };
+export type StorageTotals = { used: number; reserved: number; cleanup?: number; limit: number };
+export type StorageBreakdown = {
+  team: { name: string; bytes: number };
+  categories: { id: string; name: string; bytes: number }[];
+  matches: { id: string; name: string; bytes: number }[];
+};
 export type MatchRecording = Omit<Recording, 'status'> & {
-  status: Recording['status'] | 'archived'; importKey: string; title: string; order: number; noteCount?: number;
+  status: Recording['status'] | 'archived'; importKey: string; title: string; order: number; restoration?: boolean; noteCount?: number;
 };
 export type MatchDetail = MatchSummary & { recordings: MatchRecording[]; storage?: StorageTotals };
 export type Player = { id: string; name: string; username: string | null };

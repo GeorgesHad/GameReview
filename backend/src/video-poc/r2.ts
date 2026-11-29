@@ -105,7 +105,7 @@ export class R2VideoStore {
     });
   }
 
-  async abortUnknown(id: string) {
+  async abortUnknown(id: string, limit = 2) {
     const key = this.objectKey(id);
     const uploads = await this.run('ListMultipartUploads', 'GET', async (operation) => {
       const response = await this.request(operation, null, { uploads: '', prefix: key, 'max-uploads': '20' }, {});
@@ -118,7 +118,8 @@ export class R2VideoStore {
         return upload.Key === key;
       });
     });
-    for (const upload of uploads) await this.abort(id, upload.UploadId);
+    for (const upload of uploads.slice(0, limit)) await this.abort(id, upload.UploadId);
+    if (uploads.length > limit) throw malformed('Matching multipart uploads remain. Retry cleanup.');
   }
 
   signPart(id: string, uploadId: string, partNumber: number, bytes: number, expiresIn = 900): Promise<SignedVideoUrl> {

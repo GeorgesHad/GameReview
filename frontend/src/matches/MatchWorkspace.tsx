@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
-import type { MatchDetail, MatchMetadata, MatchSummary, Page, StorageTotals } from '../../../shared/contracts/matches';
+import type { MatchDetail, MatchMetadata, MatchSummary, Page, RetentionDays, StorageTotals } from '../../../shared/contracts/matches';
 import { applicationApi, ApplicationRequestError } from '../application/api';
 import { RecordingPanel } from './RecordingPanel';
 import { AnalysisPanel } from './AnalysisPanel';
 import { send } from './api';
 import { PlayerReview } from './PlayerReview';
-import { Capacity } from './Capacity';
+import { Capacity, StorageDetails } from './Capacity';
 import { categoryKey, matchHref, teamKey, unavailableMatchList } from './navigation';
 
 export function MatchWorkspace({ team, category, staff, matchId, userId, restored, notice }: {
@@ -22,6 +22,10 @@ export function MatchWorkspace({ team, category, staff, matchId, userId, restore
 function MatchList({ base, team, category, staff, notice }: {
   base: string; team: string; category: string; staff: boolean; notice: boolean;
 }) {
+  const [archived, setArchived] = useState(() => staff && new URLSearchParams(window.location.search).get('archived') === 'true');
+  const [search, setSearch] = useState('');
+  const query = new URLSearchParams(archived ? { archived: 'true', search } : {});
+  const listPath = query.size ? `${base}?${query}` : base;
   const [page, setPage] = useState<Page<MatchSummary>>();
   const [storage, setStorage] = useState<StorageTotals>();
   const [error, setError] = useState('');
@@ -30,7 +34,13 @@ function MatchList({ base, team, category, staff, notice }: {
   useEffect(() => {
     const controller = new AbortController();
     const failed = (cause: Error) => { if (!controller.signal.aborted) setError(cause.message); };
-    void applicationApi<Page<MatchSummary>>(base, { signal: controller.signal }).then(setPage).catch(failed);
+    void applicationApi<Page<MatchSummary>>(listPath, { signal: controller.signal }).then(setPage).catch(failed);
+    return () => controller.abort();
+  }, [listPath]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const failed = (cause: Error) => { if (!controller.signal.aborted) setError(cause.message); };
     if (staff) void applicationApi<StorageTotals>(`${base}/storage`, { signal: controller.signal }).then(setStorage).catch(failed);
     return () => controller.abort();
   }, [base, staff]);
@@ -38,25 +48,45 @@ function MatchList({ base, team, category, staff, notice }: {
   async function next(after: string) {
     setLoadingMore(true);
     try {
-      const result = await applicationApi<Page<MatchSummary>>(`${base}?after=${after}`);
+      const result = await applicationApi<Page<MatchSummary>>(`${listPath}${query.size ? '&' : '?'}after=${after}`);
       setPage((current) => ({ items: [...(current?.items ?? []), ...result.items], next: result.next }));
     } catch (cause) { setError((cause as Error).message); }
     finally { setLoadingMore(false); }
   }
 
+  function showArchive(value: boolean) {
+    if (archived === value) return;
+    setPage(undefined);
+    setError('');
+    setArchived(value);
+  }
+
   return <section className="lab-panel space-y-4">
-    <h2 className="text-xl font-semibold">{staff ? 'Matches' : 'Match review'}</h2>
+    <h2 className="text-xl font-semibold">{staff ? archived ? 'Archived matches' : 'Matches' : 'Match review'}</h2>
     {notice && <p role="status">The previously open match is no longer available.</p>}
     {storage && <Capacity storage={storage} />}
+    {staff && <div className="flex flex-wrap gap-2">
+      <button className="lab-button" aria-pressed={!archived} disabled={loadingMore} onClick={() => showArchive(false)}>Current matches</button>
+      <button className="lab-button" aria-pressed={archived} disabled={loadingMore} onClick={() => showArchive(true)}>Archived matches</button>
+    </div>}
+    {staff && <StorageDetails path={`${base}/storage/breakdown`} team={team} category={category} />}
+    {archived && <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => {
+      event.preventDefault();
+      const term = String(new FormData(event.currentTarget).get('search') ?? '').trim();
+      if (term !== search) { setPage(undefined); setError(''); setSearch(term); }
+    }}>
+      <label className="lab-label">Find archived matches<input className="lab-input" name="search" maxLength={120} defaultValue={search} /></label>
+      <button className="lab-button" disabled={loadingMore}>Search</button>
+    </form>}
     {error && <p className="lab-error" role="alert">{error}</p>}
     {!page ? !error && <p role="status">Loading matches…</p> : page.items.length ? <ul className="divide-y divide-white/15">
       {page.items.map((item) => <li key={item.id} className="flex flex-wrap items-baseline justify-between gap-2 py-3">
         <a className="lab-link break-words" href={matchHref(item.id, team, category)}>{item.opponent}</a>
-        <span>{item.date}{item.result && ` · ${item.result}`}{item.competition && ` · ${item.competition}`}{staff && ` · ${item.deleting ? 'Cleanup pending' : item.status}`}</span>
+        <span>{item.date}{item.result && ` · ${item.result}`}{item.competition && ` · ${item.competition}`}{staff && ` · ${matchStatus(item)}`}</span>
       </li>)}
-    </ul> : <p>{staff ? 'No matches in this category.' : 'No published matches in this category.'}</p>}
+    </ul> : <p>{archived ? 'No archived matches found.' : staff ? 'No matches in this category.' : 'No published matches in this category.'}</p>}
     {page?.next && <button className="lab-button" disabled={loadingMore} onClick={() => void next(page.next!)}>More matches</button>}
-    {staff && <details><summary className="lab-link cursor-pointer">Create match</summary>
+    {staff && !archived && <details><summary className="lab-link cursor-pointer">Create match</summary>
       <MatchForm submit={async (value) => {
         const created = await send<MatchSummary>(base, 'POST', value);
         window.location.assign(matchHref(created.id, team, category));
@@ -73,6 +103,7 @@ function MatchDetails({ path, href, staff, team, category, userId, restored }: {
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [revision, setRevision] = useState(0);
+  const [retentionDays, setRetentionDays] = useState<RetentionDays>(null);
   const refresh = () => setRevision((value) => value + 1);
 
   useEffect(() => {
@@ -97,11 +128,39 @@ function MatchDetails({ path, href, staff, team, category, userId, restored }: {
     setError('');
     setMessage('');
     try {
-      await send(`${path}/${action}`, 'POST');
+      await send(`${path}/${action}`, 'POST', action === 'publish' ? { retentionDays } : undefined);
       setMessage(action === 'publish' ? 'Match published.' : 'Match unpublished.');
       refresh();
     } catch (cause) { setError((cause as Error).message); }
     finally { setBusy(false); }
+  }
+
+  async function availability() {
+    setBusy(true);
+    setError('');
+    try {
+      await send(`${path}/retention`, 'PATCH', { retentionDays });
+      setMessage('Availability updated.');
+      refresh();
+    } catch (cause) { setError((cause as Error).message); }
+    finally { setBusy(false); }
+  }
+
+  async function archive(action: 'archive' | 'archive/retry' | 'restore/cancel') {
+    if (action !== 'archive/retry' && !window.confirm(action === 'archive'
+      ? 'Archive this match and remove its videos? Keep the exact original files if you want to restore it. Match details and notes will be retained.'
+      : 'Cancel restoration and remove uploaded footage? Match details and notes will be retained.')) return;
+    setBusy(true);
+    setError('');
+    setMessage('Removing footage…');
+    try {
+      let result = await send<{ pending: boolean; progress: boolean }>(`${path}/${action}`, 'POST', { confirm: true, ...(action !== 'archive/retry' && { version: match?.version }) });
+      while (result.pending && result.progress) {
+        result = await send(`${path}/archive/retry`, 'POST', { confirm: true });
+      }
+      setMessage(result.pending ? 'Cleanup pending. You can retry or let scheduled cleanup continue.' : 'Match archived. Details and notes were kept.');
+    } catch (cause) { setError((cause as Error).message); setMessage(''); }
+    finally { setBusy(false); refresh(); }
   }
 
   async function remove() {
@@ -122,21 +181,45 @@ function MatchDetails({ path, href, staff, team, category, userId, restored }: {
 
   return <>
     <section className="lab-panel space-y-4">
-      <a className="lab-link" href="/app">Back to matches</a>
+      <a className="lab-link" href={match?.status === 'archived' && staff ? '/app?archived=true' : '/app'}>Back to matches</a>
       {error && <p className="lab-error" role="alert">{error}</p>}
       {message && <p role="status">{message}</p>}
       {!match ? !error && <p role="status">Loading match…</p> : <>
         <h2 className="text-2xl font-semibold break-words">{match.opponent}</h2>
-        <p>{[match.date, match.competition, match.venue, match.result, staff && (match.deleting ? 'Cleanup pending' : match.status)].filter(Boolean).join(' · ')}</p>
+        <p>{[match.date, match.competition, match.venue, match.result, staff && matchStatus(match)].filter(Boolean).join(' · ')}</p>
         {staff && <>
+          {match.expiresAt && <p>Scheduled archive · {new Date(match.expiresAt).toLocaleString(undefined, {
+            dateStyle: 'medium', timeStyle: 'short',
+          })} (local time)</p>}
+          {!match.deleting && !match.archiving && (match.status !== 'archived' || readyToPublish(match)) && <div className="flex flex-wrap items-end gap-2">
+            <label className="lab-label">Availability
+              <select className="lab-input" value={retentionDays ?? ''} onChange={(event) => {
+                const value = event.target.value;
+                setRetentionDays(value === '7' ? 7 : value === '14' ? 14 : value === '30' ? 30 : null);
+              }}>
+                <option value="">Until manually archived</option><option value="7">7 days</option>
+                <option value="14">14 days</option><option value="30">30 days</option>
+              </select>
+            </label>
+            {match.status === 'published' ? <>
+              <button className="lab-button" disabled={busy} onClick={() => void availability()}>Change availability period</button>
+              <button className="lab-button" disabled={busy} onClick={() => void publication('unpublish')}>Unpublish match</button>
+            </> : <button className="lab-button lab-primary" disabled={busy}
+              onClick={() => void publication('publish')}>{match.status === 'archived' ? 'Publish match again' : 'Publish match'}</button>}
+          </div>}
+          {match.status === 'archived' && !match.archiving && !readyToPublish(match) && <p>Restore each original video before publishing again.</p>}
           <div className="flex flex-wrap gap-3">
-            {!match.deleting && match.status !== 'archived' && <button className="lab-button lab-primary" disabled={busy}
-              onClick={() => void publication(match.status === 'published' ? 'unpublish' : 'publish')}>
-              {match.status === 'published' ? 'Unpublish match' : 'Publish match'}
+            {!match.archiving && !match.deleting && match.status !== 'archived' && <button className="lab-button note-danger" disabled={busy}
+              onClick={() => void archive('archive')}>Archive match</button>}
+            {!match.archiving && !match.deleting && match.status === 'archived' && match.recordings.some((item) => item.status !== 'archived') &&
+              <button className="lab-button note-danger" disabled={busy} onClick={() => void archive('restore/cancel')}>Cancel restoration</button>}
+            {(match.archiving || match.cleanupPending) && !match.deleting && <button className="lab-button" disabled={busy}
+              onClick={() => void archive('archive/retry')}>Retry cleanup</button>}
+            {!match.archiving && <button className="lab-button note-danger" disabled={busy} onClick={() => void remove()}>
+              {match.deleting ? 'Retry match deletion' : 'Delete permanently'}
             </button>}
-            <button className="lab-button" disabled={busy} onClick={() => void remove()}>{match.deleting ? 'Retry match deletion' : 'Delete match'}</button>
           </div>
-          {!match.deleting && match.status !== 'archived' && <details><summary className="lab-link cursor-pointer">Edit match</summary>
+          {!match.deleting && !match.archiving && <details><summary className="lab-link cursor-pointer">Edit match</summary>
             <MatchForm key={JSON.stringify([match.opponent, match.date, match.competition, match.result, match.venue])} value={match}
               submit={async (value) => { await send(path, 'PATCH', value); setMessage('Match details saved.'); refresh(); }} />
           </details>}
@@ -145,9 +228,22 @@ function MatchDetails({ path, href, staff, team, category, userId, restored }: {
     </section>
     {match && !match.deleting && (staff ? <>
       <RecordingPanel path={path} match={match} staff={staff} refresh={refresh} />
-      <AnalysisPanel path={path} match={match} staff={staff && match.status !== 'archived'} refresh={refresh} />
+      <AnalysisPanel path={path} match={match} staff={staff} refresh={refresh} />
     </> : <PlayerReview path={path} match={match} />)}
   </>;
+}
+
+function readyToPublish(match: MatchDetail) {
+  return match.recordings.length > 0 && match.recordings.every((item) => item.status === 'ready');
+}
+
+function matchStatus(match: MatchSummary | MatchDetail) {
+  if (match.archiving || match.deleting || match.cleanupPending) return 'Cleanup pending';
+  if (match.status === 'archived' && 'recordings' in match) {
+    if (readyToPublish(match)) return 'Ready to publish';
+    if (match.recordings.some((item) => item.status !== 'archived')) return 'Restoring';
+  }
+  return match.status === 'archived' ? 'Archived' : match.status === 'published' ? 'Published' : 'Draft';
 }
 
 function MatchForm({ value, submit }: { value?: MatchMetadata; submit: (value: MatchMetadata) => Promise<void> }) {

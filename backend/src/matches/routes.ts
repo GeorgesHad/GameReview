@@ -4,7 +4,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod/mini';
 import type { ZodMiniType } from 'zod/mini';
 import { entityId } from '../../../shared/contracts/accounts';
-import { csvImportInput, csvPreviewInput, deleteNotesInput, matchInput, maxCsvBytes, noteInput, noteRecordingInput, orderInput, parseTimestamp, recordingInput, recordingTitle, timestamp } from '../../../shared/contracts/matches';
+import { csvImportInput, csvPreviewInput, deleteNotesInput, matchInput, maxCsvBytes, noteInput, noteRecordingInput, orderInput, parseTimestamp, recordingInput, recordingTitle, restoreInput, retentionInput, timestamp } from '../../../shared/contracts/matches';
 import type { ImportResult, MatchDetail, MatchSummary, Note, NoteRecordingResult, Page, Player } from '../../../shared/contracts/matches';
 import { authConfig } from '../accounts/routes';
 import { verifySupabaseUser } from '../accounts/supabase';
@@ -15,6 +15,7 @@ import { R2VideoStore } from '../video-poc/r2';
 import { VideoService } from '../video-poc/service';
 import type { VideoRow } from '../video-poc/supabase';
 import { exportCsv, importContent, noteColumns, parseNotesCsv } from './csv';
+import { RecordingMaintenance } from './lifecycle';
 import { MatchRepository, MatchUploadRepository } from './repository';
 
 export const matchRoutes = new Hono<AppEnv>();
@@ -27,6 +28,7 @@ const csv = `${match}/csv`;
 
 const titleInput = z.strictObject({ title: recordingTitle });
 const confirmed = z.strictObject({ confirm: z.literal(true) });
+const confirmArchive = z.strictObject({ ...confirmed.shape, version: z.iso.datetime({ offset: true }) });
 const confirmRecording = z.strictObject({ confirm: z.literal(true), noteCount: z.int().check(z.minimum(0)) });
 
 function limit(maxSize: number) {
@@ -91,12 +93,17 @@ matchRoutes.get('/matches/:matchId/scope', async (c) => {
 
 matchRoutes.get(base, async (c) => {
   const after = c.req.query('after');
-  return c.json(page(await (await repository(c, after)).matches<MatchSummary[]>('list')));
+  const search = c.req.query('search')?.trim() ?? '';
+  if (search.length > 120) throw new ApiError(422, 'INVALID_SEARCH', 'Use 120 characters or fewer.');
+  return c.json(page(await (await repository(c, after)).matches<MatchSummary[]>('list', {
+    archived: c.req.query('archived') === 'true', search,
+  })));
 });
 matchRoutes.get(`${base}/storage`, async (c) => {
   const totals = await (await repository(c)).storage();
   return c.json({ ...totals, limit: capacity(c) });
 });
+matchRoutes.get(`${base}/storage/breakdown`, async (c) => c.json(await (await repository(c)).breakdown()));
 matchRoutes.post(base, metadataBody, async (c) => {
   const db = await repository(c);
   return c.json(await db.matches<MatchSummary>('create', await input(c, matchInput)), 201);
@@ -110,10 +117,34 @@ matchRoutes.patch(match, metadataBody, async (c) => {
   await (await matchRepository(c)).matches('update', await input(c, matchInput));
   return c.body(null, 204);
 });
-for (const action of ['publish', 'unpublish'] as const) {
-  matchRoutes.post(`${match}/${action}`, async (c) => {
-    await (await matchRepository(c)).matches(action);
-    return c.body(null, 204);
+matchRoutes.post(`${match}/publish`, metadataBody, async (c) => {
+  const db = await matchRepository(c);
+  await db.matches('publish', c.req.raw.body ? await input(c, retentionInput) : { retentionDays: null });
+  return c.body(null, 204);
+});
+matchRoutes.post(`${match}/unpublish`, async (c) => {
+  await (await matchRepository(c)).matches('unpublish');
+  return c.body(null, 204);
+});
+matchRoutes.patch(`${match}/retention`, metadataBody, async (c) => {
+  const db = await matchRepository(c);
+  await db.matches('retention', await input(c, retentionInput));
+  return c.body(null, 204);
+});
+for (const action of ['archive', 'retry', 'cancel'] as const) {
+  const path = action === 'archive' ? 'archive' : action === 'retry' ? 'archive/retry' : 'restore/cancel';
+  matchRoutes.post(`${match}/${path}`, metadataBody, async (c) => {
+    const db = await matchRepository(c);
+    let version: string | null = null;
+    if (action === 'retry') await input(c, confirmed);
+    else version = (await input(c, confirmArchive)).version;
+    const state = await db.archive(action, version);
+    if (!state.pending) return c.json({ ...state, progress: false });
+    const job = new RecordingMaintenance(authConfig(c), storage(c), c.get('requestId'));
+    const matchId = id(c.req.param('matchId'));
+    const [next] = await job.candidates('cleanup', matchId);
+    const progress = next ? await job.run(next, 'cleanup', matchId) === 'deleted' : false;
+    return c.json({ ...await db.archive('retry'), progress });
   });
 }
 matchRoutes.delete(match, metadataBody, async (c) => {
@@ -129,6 +160,16 @@ matchRoutes.post(recordings, metadataBody, async (c) => {
   const db = await matchRepository(c);
   const { title, ...metadata } = await input(c, recordingInput);
   return c.json(await upload(c, db, title).start(metadata));
+});
+matchRoutes.post(`${recording}/restore`, metadataBody, async (c) => {
+  const db = await matchRepository(c);
+  const original = await input(c, restoreInput);
+  const cap = capacity(c);
+  const service = new VideoService(new MatchUploadRepository(db, cap, '', false, undefined, true), storage(c), cap);
+  // The database copies the source metadata from the stable recording row.
+  const result = await service.start({ ...original, id: recordingId(c), durationMs: 0, name: '' });
+  console.info({ event: 'recording.restore', requestId: c.get('requestId'), result: result.status });
+  return c.json(result);
 });
 matchRoutes.patch(`${recordings}/order`, metadataBody, async (c) => {
   await (await matchRepository(c)).matches('reorder', await input(c, orderInput));

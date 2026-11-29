@@ -3,6 +3,7 @@ import { requestId } from 'hono/request-id';
 import { healthPath } from '../../shared/contracts/health';
 import { videoPocPath } from '../../shared/contracts/video-poc';
 import { accountRoutes } from './accounts/routes';
+import { scheduledMaintenance } from './matches/lifecycle';
 import { matchRoutes } from './matches/routes';
 import { ApiError } from './error';
 import { health } from './routes/health';
@@ -49,4 +50,4 @@ app.onError((error, context) => {
   return context.json({ error: { code: 'INTERNAL_ERROR', message: 'The request could not be completed.', requestId } }, 500);
 });
 
-export default app;
+export default Object.assign(app, { scheduled: (_controller: unknown, env: AppEnv['Bindings']) => scheduledMaintenance(env) });

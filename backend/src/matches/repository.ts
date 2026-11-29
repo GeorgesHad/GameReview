@@ -1,4 +1,4 @@
-import type { MatchScope } from '../../../shared/contracts/matches';
+import type { MatchScope, StorageBreakdown } from '../../../shared/contracts/matches';
 import type { NewRecording } from '../../../shared/contracts/video-poc';
 import { serverHeaders, supabaseFetch } from '../accounts/supabase';
 import type { AuthConfig } from '../accounts/supabase';
@@ -9,6 +9,12 @@ const errors: Record<string, string> = {
   MATCH_SCOPE_REQUIRED: 'Your current role does not allow access to this category or action.',
   MATCH_NOT_FOUND: 'This match was not found in the selected category.',
   MATCH_DELETING: 'This match is being deleted. Retry cleanup from the match details.',
+  ARCHIVE_PENDING: 'Finish removing the footage before making this change.',
+  MATCH_LIFECYCLE_CHANGED: 'This match changed. Refresh and confirm the action again.',
+  MATCH_EXPIRED: 'The availability period ended. Archive this match to continue.',
+  MATCH_NOT_PUBLISHED: 'Publish the match before setting its availability.',
+  MATCH_NOT_ARCHIVED: 'This match is not archived.',
+  RESTORE_FILE_MISMATCH: 'Choose the exact original video file. Its size or fingerprint does not match.',
   MATCH_ARCHIVED: 'This match is archived.',
   MATCH_INCOMPLETE: 'Finish or remove each intended recording before publishing. At least one ready recording is required.',
   DRAFT_REQUIRED: 'Unpublish this match before adding or removing recordings.',
@@ -30,11 +36,11 @@ export class MatchRepository {
     const unavailable = new ApiError(404, 'MATCH_NOT_FOUND', 'This match was not found or is no longer available.');
     const url = new URL(`${config.url}/rest/v1/matches`);
     url.search = new URLSearchParams({
-      id: `eq.${match}`, select: 'team_id,category_id,status,deleting_at', limit: '1',
+      id: `eq.${match}`, select: 'team_id,category_id,status,deleting_at,expires_at', limit: '1',
     }).toString();
     const response = await supabaseFetch(url, { headers: serverHeaders(config.secretKey) });
     if (!response.ok) throw new ApiError(502, 'MATCH_DATABASE_FAILED', 'Could not open this match. Try again.');
-    const [row] = await response.json() as { team_id: string; category_id: string; status: string; deleting_at: string | null }[];
+    const [row] = await response.json() as { team_id: string; category_id: string; status: string; deleting_at: string | null; expires_at?: string | null }[];
     if (!row) throw unavailable;
 
     // The lookup is internal. Disclose the scope only after the same category check as a scoped detail request.
@@ -44,7 +50,7 @@ export class MatchRepository {
       if (error instanceof ApiError && error.status === 403) throw unavailable;
       throw error;
     });
-    if (role === 'player' && (row.status !== 'published' || row.deleting_at)) throw unavailable;
+    if (role === 'player' && (row.status !== 'published' || row.deleting_at || (row.expires_at && Date.parse(row.expires_at) <= Date.now()))) throw unavailable;
     return { teamId: row.team_id, categoryId: row.category_id };
   }
 
@@ -68,38 +74,52 @@ export class MatchRepository {
     return this.rpc<T>('app_match_upload', { ...this.scope, p_recording: id, p_action: action, p_data: data });
   }
 
+  breakdown() {
+    return this.rpc<StorageBreakdown>('app_storage_breakdown', {
+      p_actor: this.scope.p_actor, p_team: this.scope.p_team, p_category: this.scope.p_category,
+    });
+  }
+
+  archive(action: 'archive' | 'retry' | 'cancel', version: string | null = null) {
+    return this.rpc<{ pending: boolean }>('app_archive_match', { ...this.scope, p_action: action, p_version: version });
+  }
+
   async storage() {
     await this.rpc<string>('app_match_role', {
       p_actor: this.scope.p_actor, p_team: this.scope.p_team, p_category: this.scope.p_category, p_write: true,
     });
-    return this.rpc<{ used: number; reserved: number }>('app_storage_totals', {});
+    return this.rpc<{ used: number; reserved: number; cleanup: number }>('app_storage_totals', {});
   }
 
   private async rpc<T>(name: string, args: object): Promise<T> {
-    const response = await supabaseFetch(new URL(`${this.config.url}/rest/v1/rpc/${name}`), {
-      method: 'POST', headers: serverHeaders(this.config.secretKey), body: JSON.stringify(args),
-    });
-    if (!response.ok) {
-      const payload = await response.json().catch(() => null) as { message?: string } | null;
-      const code = payload?.message;
-      if (code && Object.hasOwn(errors, code) && (response.status === 403 || response.status === 404 || response.status === 409)) {
-        throw new ApiError(response.status, code, errors[code]!);
-      }
-      throw new ApiError(502, 'MATCH_DATABASE_FAILED', 'The match database could not complete the request. Check the migration and try again.');
-    }
-    return await response.json() as T;
+    return matchRpc<T>(this.config, name, args);
   }
 }
 
+export async function matchRpc<T>(config: AuthConfig, name: string, args: object): Promise<T> {
+  const response = await supabaseFetch(new URL(`${config.url}/rest/v1/rpc/${name}`), {
+    method: 'POST', headers: serverHeaders(config.secretKey), body: JSON.stringify(args),
+  });
+  if (!response.ok) {
+    const payload = await response.json().catch(() => null) as { message?: string } | null;
+    const code = payload?.message;
+    if (code && Object.hasOwn(errors, code) && (response.status === 403 || response.status === 404 || response.status === 409)) {
+      throw new ApiError(response.status, code, errors[code]!);
+    }
+    throw new ApiError(502, 'MATCH_DATABASE_FAILED', 'The match database could not complete the request. Check the migration and try again.');
+  }
+  return await response.json() as T;
+}
+
 export class MatchUploadRepository {
-  constructor(private readonly db: MatchRepository, private readonly limit: number, private readonly title = '', private readonly cleanup = false, private readonly noteCount?: number) {}
+  constructor(private readonly db: MatchRepository, private readonly limit: number, private readonly title = '', private readonly cleanup = false, private readonly noteCount?: number, private readonly restore = false) {}
 
   async get(id: string) {
     return (await this.db.uploads<VideoRow | null>(id, 'get', { cleanup: this.cleanup })) ?? undefined;
   }
 
   reserve(recording: NewRecording) {
-    return this.db.uploads<Reservation>(recording.id, 'reserve', { ...recording, title: this.title, cap: this.limit });
+    return this.db.uploads<Reservation>(recording.id, 'reserve', { ...recording, title: this.title, cap: this.limit, ...(this.restore && { restore: true }) });
   }
 
   async claim(row: VideoRow, status: 'completing' | 'deleting') {
@@ -117,7 +137,7 @@ export class MatchUploadRepository {
   }
 
   private transition<T>(row: VideoRow, action: string, changes: object = {}) {
-    return this.db.uploads<T>(row.id, action, { previous: row.status, lease: row.busy_until, ...changes });
+    return this.db.uploads<T>(row.id, action, { previous: row.status, lease: row.busy_until, ...(row.asset_id !== undefined && { asset: row.asset_id }), ...changes });
   }
 
   private changed() {

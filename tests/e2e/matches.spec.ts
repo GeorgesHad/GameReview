@@ -19,7 +19,7 @@ test('recovers a match upload after reload and appends a previewed CSV without l
   const clip = await readFile(clipPath);
   const jwtHeader = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
   const token = `${jwtHeader}.${Buffer.from(JSON.stringify({ sub: user.id, exp: Date.now() / 1000 + 1800 })).toString('base64url')}.fixture`;
-  const item = { id: match, opponent: 'Green Rovers', date: '2026-11-29', status: 'draft', deleting: false,
+  const item = { id: match, opponent: 'Green Rovers', date: '2026-11-29', status: 'draft', deleting: false, version: '2026-11-29T00:00:00Z', archiving: false,
     competition: null, result: null, venue: null };
   const importKey = 'FIRST_HALF';
   const noteText = 'Close the passing lane';
@@ -30,6 +30,8 @@ test('recovers a match upload after reload and appends a previewed CSV without l
   let savedFile: Buffer | null = null;
   let recording: MatchRecording | undefined;
   let puts = 0;
+  let restoreRequests = 0;
+  let archived = false;
   let mediaGets = 0;
   let importId: string | undefined;
   let notes: Note[] = [];
@@ -70,10 +72,30 @@ test('recovers a match upload after reload and appends a previewed CSV without l
     if (path === '/storage') return route.fulfill({ json: storage });
     if (path === `/${match}`) {
       const recordings = recording ? [recording] : [];
-      if (recording?.status === 'ready') recordings.push({
+      if (!archived && recording?.status === 'ready') recordings.push({
         ...recording, id: secondId, title: 'Second angle', name: 'second.mp4', importKey: 'SECOND', order: 1, durationMs: 1500,
       });
-      return route.fulfill({ json: { ...item, storage, recordings } });
+      return route.fulfill({ json: { ...item, status: archived ? 'archived' : item.status, storage, recordings } });
+    }
+    if (path.endsWith('/archive') && recording) {
+      expect(request.postDataJSON()).toEqual({ confirm: true, version: item.version });
+      archived = true;
+      recording = { ...recording, status: 'archived' };
+      savedFile = null;
+      return route.fulfill({ json: { pending: false, progress: true } });
+    }
+    if (path.endsWith('/restore') && recording) {
+      expect(path).toContain(recording.id);
+      expect(request.postDataJSON()).toEqual({ size: clip.length, sha256: createHash('sha256').update(clip).digest('hex') });
+      restoreRequests++;
+      recording = { ...recording, status: 'uploading', restoration: true };
+      return route.fulfill({ json: recording });
+    }
+    if (path.endsWith('/publish')) {
+      expect(request.postDataJSON()).toEqual({ retentionDays: 14 });
+      item.status = 'published';
+      archived = false;
+      return route.fulfill({ status: 204 });
     }
     if (path.endsWith('/recordings')) {
       const data = request.postDataJSON();
@@ -196,4 +218,31 @@ test('recovers a match upload after reload and appends a previewed CSV without l
   await expect(page.getByText('Hold shape', { exact: true })).toHaveCount(0);
   expect(mediaGets).toBe(0);
   await expect(page.locator('video')).toHaveCount(0);
+
+  await page.getByRole('combobox', { name: 'Filter by video' }).selectOption('');
+  await page.getByRole('button', { name: 'Filter notes' }).click();
+  await expect(page.getByText(noteText, { exact: true })).toBeVisible();
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.getByRole('button', { name: 'Archive match', exact: true }).click();
+  await expect(page.getByText('Match archived. Details and notes were kept.')).toBeVisible();
+  const original = page.getByLabel('Original video', { exact: true });
+  const modified = Buffer.from(clip);
+  modified[modified.length - 1] = modified[modified.length - 1]! ^ 1;
+  await original.setInputFiles({ name: 'wrong.mp4', mimeType: 'video/mp4', buffer: modified });
+  await page.getByRole('button', { name: 'Restore video' }).click();
+  await expect(page.getByRole('alert')).toContainText('SHA-256 does not match');
+  expect(restoreRequests).toBe(0);
+  await original.setInputFiles({ name: 'renamed.mp4', mimeType: 'video/mp4', buffer: clip });
+  await page.getByRole('button', { name: 'Restore video' }).click();
+  await expect(page.getByRole('alert')).toContainText('R2 did not expose ETag');
+  expect(restoreRequests).toBe(1);
+  await page.reload();
+  await page.getByLabel('Original file').setInputFiles({ name: 'renamed-again.mp4', mimeType: 'video/mp4', buffer: clip });
+  await page.getByRole('button', { name: 'Resume upload' }).click();
+  await expect(page.getByText('Original video restored.')).toBeVisible();
+  await page.getByRole('combobox', { name: 'Availability' }).selectOption('14');
+  await page.getByRole('button', { name: 'Publish match again' }).click();
+  await expect(page.getByText('Match published.')).toBeVisible();
+  await expect(page.getByText(noteText, { exact: true })).toBeVisible();
+  expect(restoreRequests).toBe(1);
 });

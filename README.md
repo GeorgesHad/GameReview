@@ -154,6 +154,35 @@ Automated checks exercise real Chromium playback against a local Range server, a
 
 The Phase 5 navigation and layout follow-up ships with the regular Worker deployment. After deployment, reopen a match from another category, including an older bookmarked link. Verify that changing category returns to its match list. Try player highlights and a coach preview in portrait, landscape and fullscreen. The inline player uses normal page scrolling. Fullscreen fits the video around the controls and keeps the controls reachable on very short screens.
 
+## Deploy and verify Phase 6 on DEV
+
+1. Let the `develop` deployment workflow build the Worker. Run **Apply Supabase migrations** on `develop`, review the plan with **Apply** unchecked, then rerun with **Apply** checked. Verify versions `20261129130000` (lifecycle and accounting), `20261129140000` (scoped match and upload routes), `20261129150000` (DEV lab accounting), and `20261129160000` (authorized storage breakdown) in the resulting history. The feature is ready when both the Worker and migrations are current.
+2. Keep the existing private `gamereview` bucket, scoped R2 credentials, Supabase project and CORS policy. Confirm **Workers & Pages → football-match-review-dev → Triggers** lists `7 * * * *` after deployment. Wrangler declares `37 * * * *` for the separate production environment. Schedules are UTC. Keep infrastructure settings pointed at their original environment data and bucket.
+3. Use a disposable match with two test videos and personal and shared notes. Publish with **Until manually archived** to confirm the default has no date. Choose a 7-, 14-, or 30-day availability period. Check the displayed archive date, change it, and cancel it while published. Confirm ordinary player access while the match is live.
+4. Use **Archive match** and confirm. The player list, direct match and new playback requests should stop immediately. A previously issued URL may work until expiration or object deletion. As staff, find the match via **Archived matches** and verify original metadata, notes, and player assignments. Check the known test objects in R2 and the storage totals. **Retry cleanup** is available if an object still awaits disposal.
+5. Try restoring a same-size modified file and then the exact original under a different filename. Interrupt and resume one restore. Verify that the first restored video remains stored while the second is pending, that the notes keep their timelines, and that players remain blocked. Test **Cancel restoration** on a disposable attempt. Restore both videos and explicitly select **Publish match again** with a new availability period.
+6. To test automatic expiry without waiting days, create and publish a disposable DEV fixture first. Record its original footage and verify the match ID and category in the DEV application. As the DEV database operator, shorten its existing publication using the SQL below. This fixture's footage becomes eligible for deletion at the next scheduled run. Wait only for the selected short expiry and the next minute-07 UTC Cron. Before the Cron runs, verify that the player can no longer list, open or get new playback URLs for the match.
+
+   ```sql
+   update public.matches
+   set expires_at = now() + interval '2 minutes', updated_at = now()
+   where id = '<disposable-dev-match-id>'::uuid
+     and category_id = '<disposable-dev-category-id>'::uuid
+     and status = 'published';
+   ```
+
+7. In **Observability → Logs**, look for `event = "recording.schedule"`, then follow its `requestId` to `recording.maintenance` and `r2.operation`. Verify the archive retained the notes and the provider confirmed deletion before capacity returned. For a retry test, use a disposable match on a dedicated test setup with temporary provider access deliberately withheld, then restore access and retry. Verify a second Cron run is safe. Test permanent deletion of the disposable archived match only after checking its retained analysis.
+
+### Retention and recovery
+
+Keep an exact local copy of each video you may restore. Archive removes media and retains the match, recording identity and analysis. Restore uses a browser-computed SHA-256 and byte size to confirm the selected copy matches the stored original. The Worker verifies the final object size and content type. The browser checksum does not independently prove the bytes stored by the provider.
+
+The dashboard separates bytes in available videos, active reservations and footage awaiting confirmed cleanup. DEV match uploads and the DEV lab share the same application cap. Category and match totals are limited to a user's authorized scope. The configured app budget covers tracked generations and reservations and is separate from Cloudflare billing. Keep unrelated objects outside the managed prefixes.
+
+Each hourly Cron queues up to two expired matches and tries up to two queued generations, one expired permanent upload, one existing-object verification, and one expired DEV lab upload in DEV. Lease time is three minutes. Failed automatic cleanup backs off for 15 minutes and is eligible on the next hourly run. A manual retry can proceed when the lease is clear. A multi-video backlog may take several hours. Staff can advance cleanup one generation per request. Pending bytes continue to count until deletion and absence are confirmed. An interrupted completion can recover a verified object without starting over. Periodic checks quarantine inconsistent tracked generations and leave the other recordings intact. Unknown bucket objects are left to the operator. Investigate unexpected keys, stale leases and provider errors using request IDs before changing bucket configuration or touching data.
+
+Phase 7 still covers load tests, physical-device playback, live R2 range bandwidth and signed URL expiration. Browser and embedded database checks for Phase 6 use simulated provider behavior.
+
 ## Prepare DEV and PROD data services
 
 ### Supabase projects and initial owner
@@ -210,7 +239,7 @@ The Phase 5 navigation and layout follow-up ships with the regular Worker deploy
    ]
    ```
 
-4. Under **Object Lifecycle Rules**, verify an **Abort incomplete multipart uploads** rule, with seven days as the initial fallback. The app expires sessions after 24 hours and currently uses manual cancellation to release reservations. Scheduled reconciliation belongs to Phase 6. Check storage and operations in the R2 dashboard and monitor account billing and any available usage alerts. R2 measures account-wide GB-month and operations. The planned app caps are 0.25 GB DEV and 9.5 GB PROD, leaving a 0.25 GB nominal margin. R2 can bill for usage outside its free allowance. Keep test clips small, remove them after testing and approve any temporary cap adjustment before a large-file test.
+4. Under **Object Lifecycle Rules**, verify an **Abort incomplete multipart uploads** rule, with seven days as the initial fallback. Upload sessions expire after 24 hours and become eligible for hourly cleanup. Manual cancellation also verifies provider cleanup before releasing capacity. Check storage and operations in the R2 dashboard and monitor account billing and any available usage alerts. R2 measures account-wide GB-month and operations. The planned app caps are 0.25 GB DEV and 9.5 GB PROD, leaving a 0.25 GB nominal margin. R2 can bill for usage outside its free allowance. Keep test clips small, remove them after testing and approve any temporary cap adjustment before a large-file test.
 
 ### Runtime settings for later phases
 
@@ -221,7 +250,7 @@ Set Worker secrets as encrypted values on the exact Worker. The lab settings abo
 | Foundation | `APP_ENV` and `WORKER_VERSION` are set by Wrangler | None |
 | Retention | Cron schedule and bounded cleanup settings scoped to each Worker | Use the same environment's existing Worker secrets |
 
-Use the Supabase project's **Settings → API Keys** for the publishable and server secret keys. Keep the server key and R2 signing credentials on the Worker. R2 operations will use the S3 endpoint. Configure Cron in the matching Wrangler environment once a scheduled cleanup handler is implemented. Inspect **Triggers** after deployment to verify that only the intended schedules are active.
+Use the Supabase project's **Settings → API Keys** for the publishable and server secret keys. Keep the server key and R2 signing credentials on the Worker. R2 operations will use the S3 endpoint. Wrangler declares the hourly cleanup schedules. Inspect **Triggers** after deployment to confirm the schedule for the deployed environment.
 
 ## Recovery and validation
 

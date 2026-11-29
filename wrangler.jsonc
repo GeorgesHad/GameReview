@@ -17,6 +17,7 @@
       "workers_dev": true,
       "preview_urls": false,
       "vars": { "APP_ENV": "dev" },
+      "triggers": { "crons": ["7 * * * *"] },
       "version_metadata": { "binding": "WORKER_VERSION" },
       "observability": { "enabled": true, "head_sampling_rate": 1 }
     },
@@ -25,6 +26,7 @@
       "workers_dev": true,
       "preview_urls": false,
       "vars": { "APP_ENV": "prod" },
+      "triggers": { "crons": ["37 * * * *"] },
       "version_metadata": { "binding": "WORKER_VERSION" },
       "observability": { "enabled": true, "head_sampling_rate": 1 }
     }

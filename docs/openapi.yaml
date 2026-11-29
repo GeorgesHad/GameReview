@@ -414,10 +414,12 @@ paths:
       - { $ref: '#/components/parameters/CategoryId' }
     get:
       operationId: listMatches
-      summary: List matches in a category. Players see only published matches.
+      summary: List matches in a category. Players see only currently published matches with an unexpired availability period.
       security: [{ AppBearer: [] }]
       parameters:
         - { $ref: '#/components/parameters/RosterCursor' }
+        - { in: query, name: archived, schema: { type: boolean }, description: Staff archive tab. Defaults to current matches. }
+        - { in: query, name: search, schema: { type: string, maxLength: 120 }, description: Search opponent or competition. }
       responses:
         '200':
           description: Page of up to 50 matches, most recent first.
@@ -510,6 +512,11 @@ paths:
       operationId: publishMatch
       summary: Publish as category staff once every intended recording is ready and no upload is pending.
       security: [{ AppBearer: [] }]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MatchRetention' }
       responses:
         '204': { description: Published. }
         default: { $ref: '#/components/responses/AccountError' }
@@ -858,6 +865,124 @@ paths:
             text/csv:
               schema: { type: string }
         default: { $ref: '#/components/responses/AccountError' }
+  /api/v1/teams/{teamId}/categories/{categoryId}/matches/storage/breakdown:
+    parameters:
+      - { $ref: '#/components/parameters/TeamId' }
+      - { $ref: '#/components/parameters/CategoryId' }
+    get:
+      operationId: getStorageBreakdown
+      summary: Read authorized team, category and match storage totals.
+      security: [{ AppBearer: [] }]
+      responses:
+        '200':
+          description: Success.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StorageBreakdown' }
+        default: { $ref: '#/components/responses/AccountError' }
+  /api/v1/teams/{teamId}/categories/{categoryId}/matches/{matchId}/retention:
+    parameters:
+      - { $ref: '#/components/parameters/TeamId' }
+      - { $ref: '#/components/parameters/CategoryId' }
+      - { $ref: '#/components/parameters/MatchId' }
+    patch:
+      operationId: changeMatchRetention
+      summary: Replace or cancel the current publication expiry.
+      security: [{ AppBearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MatchRetention' }
+      responses:
+        '204':
+          description: Saved.
+        default: { $ref: '#/components/responses/AccountError' }
+  /api/v1/teams/{teamId}/categories/{categoryId}/matches/{matchId}/archive:
+    parameters:
+      - { $ref: '#/components/parameters/TeamId' }
+      - { $ref: '#/components/parameters/CategoryId' }
+      - { $ref: '#/components/parameters/MatchId' }
+    post:
+      operationId: archiveMatch
+      summary: Confirm archive and attempt one leased generation cleanup.
+      security: [{ AppBearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MatchArchiveConfirm' }
+      responses:
+        '200':
+          description: Success.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MatchArchiveProgress' }
+        default: { $ref: '#/components/responses/AccountError' }
+  /api/v1/teams/{teamId}/categories/{categoryId}/matches/{matchId}/archive/retry:
+    parameters:
+      - { $ref: '#/components/parameters/TeamId' }
+      - { $ref: '#/components/parameters/CategoryId' }
+      - { $ref: '#/components/parameters/MatchId' }
+    post:
+      operationId: retryArchive
+      summary: Retry one queued generation cleanup for this match.
+      security: [{ AppBearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MatchDelete' }
+      responses:
+        '200':
+          description: Success.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MatchArchiveProgress' }
+        default: { $ref: '#/components/responses/AccountError' }
+  /api/v1/teams/{teamId}/categories/{categoryId}/matches/{matchId}/restore/cancel:
+    parameters:
+      - { $ref: '#/components/parameters/TeamId' }
+      - { $ref: '#/components/parameters/CategoryId' }
+      - { $ref: '#/components/parameters/MatchId' }
+    post:
+      operationId: cancelMatchRestoration
+      summary: Confirm removal of partially restored footage while keeping analysis.
+      security: [{ AppBearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MatchArchiveConfirm' }
+      responses:
+        '200':
+          description: Success.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MatchArchiveProgress' }
+        default: { $ref: '#/components/responses/AccountError' }
+  /api/v1/teams/{teamId}/categories/{categoryId}/matches/{matchId}/recordings/{recordingId}/restore:
+    parameters:
+      - { $ref: '#/components/parameters/TeamId' }
+      - { $ref: '#/components/parameters/CategoryId' }
+      - { $ref: '#/components/parameters/MatchId' }
+      - { $ref: '#/components/parameters/MatchRecordingId' }
+    post:
+      operationId: restoreMatchRecording
+      summary: Validate the original size and SHA-256 and start a new storage generation.
+      security: [{ AppBearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MatchRestoreInput' }
+      responses:
+        '200':
+          description: Success.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DevRecording' }
+        default: { $ref: '#/components/responses/AccountError' }
 components:
   securitySchemes:
     AppBearer:
@@ -976,6 +1101,48 @@ components:
         competition: { type: [string, 'null'], maxLength: 160 }
         result: { type: [string, 'null'], maxLength: 80 }
         venue: { enum: [home, away, neutral, null] }
+    MatchRetention:
+      type: object
+      required: [retentionDays]
+      properties:
+        retentionDays: { enum: [null, 7, 14, 30], description: Days from the update or publication. Null selects manual archiving. }
+    MatchArchiveConfirm:
+      type: object
+      required: [confirm, version]
+      properties:
+        confirm: { const: true }
+        version: { type: string, format: date-time }
+    MatchArchiveProgress:
+      type: object
+      required: [pending, progress]
+      properties:
+        pending: { type: boolean, description: Some footage is still awaiting confirmed cleanup. }
+        progress: { type: boolean, description: This request completed one cleanup. }
+    MatchRestoreInput:
+      type: object
+      required: [size, sha256]
+      properties:
+        size: { type: integer, minimum: 1, maximum: 9750000000, description: Original byte size. }
+        sha256: { type: string, pattern: '^[a-f0-9]{64}$', description: Browser-computed SHA-256 of the selected original. }
+    StorageBreakdown:
+      type: object
+      required: [team, categories, matches]
+      properties:
+        team:
+          type: object
+          required: [name, bytes]
+          properties:
+            name: { type: string }
+            bytes: { type: integer, minimum: 0, description: Total across the actor's authorized categories. }
+        categories: { type: array, items: { $ref: '#/components/schemas/StorageBreakdownItem' } }
+        matches: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/StorageBreakdownItem' } }
+    StorageBreakdownItem:
+      type: object
+      required: [id, name, bytes]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        bytes: { type: integer, minimum: 0 }
     MatchSummary:
       allOf:
         - $ref: '#/components/schemas/MatchInput'
@@ -985,6 +1152,10 @@ components:
             id: { type: string, format: uuid }
             status: { enum: [draft, published, archived] }
             deleting: { type: boolean }
+            archiving: { type: boolean }
+            cleanupPending: { type: boolean }
+            expiresAt: { type: [string, 'null'], format: date-time }
+            version: { type: string, format: date-time, description: Include in archive or restoration cancellation confirmation. }
     MatchPage:
       type: object
       required: [items, next]
@@ -993,9 +1164,10 @@ components:
         next: { type: [string, 'null'], format: uuid }
     MatchStorage:
       type: object
-      required: [used, reserved, limit]
+      required: [used, reserved, cleanup, limit]
       properties:
         used: { type: integer, minimum: 0 }
+        cleanup: { type: integer, minimum: 0 }
         reserved: { type: integer, minimum: 0 }
         limit: { type: integer, minimum: 1, maximum: 9750000000 }
     MatchDetail:
@@ -1044,6 +1216,7 @@ components:
             status: { enum: [starting, uploading, completing, ready, deleting, archived] }
             expiresAt: { type: string, format: date-time }
             busyUntil: { type: [string, 'null'], format: date-time }
+            restoration: { type: boolean }
             noteCount: { type: integer, minimum: 0, description: Staff only. }
     MatchRecordingOrder:
       type: object

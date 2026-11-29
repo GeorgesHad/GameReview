@@ -14,6 +14,7 @@ export type VideoRow = {
   busy_until: string | null;
   upload_id: string | null;
   object_key?: string | null;
+  asset_id?: string | null;
 };
 
 export type Reservation = { result: 'created' | 'existing'; row: VideoRow } | { result: 'forbidden' | 'conflict' | 'quota' };
@@ -29,6 +30,18 @@ export async function requireDevAdmin(config: VideoConfig, authorization: string
 
 export class VideoRepository {
   constructor(private readonly config: VideoConfig, private readonly owner: string) {}
+
+  static async expired(config: VideoConfig) {
+    const url = new URL(`${config.url}/rest/v1/${rows}`);
+    url.search = new URLSearchParams({
+      select: 'id,owner_id', team_id: `eq.${config.team}`, status: 'neq.ready',
+      expires_at: `lte.${new Date().toISOString()}`, order: 'expires_at.asc', limit: '1',
+      or: `(busy_until.is.null,busy_until.lte.${new Date().toISOString()})`,
+    }).toString();
+    const response = await supabaseFetch(url, { headers: serverHeaders(config.secretKey) });
+    if (!response.ok) throw new VideoError(502, 'VIDEO_DATABASE_FAILED', 'Could not check expired test uploads.');
+    return await response.json() as { id: string; owner_id: string }[];
+  }
 
   async isActiveAdmin() {
     const memberships = await this.request<{ user_id: string }[]>('team_memberships', {
