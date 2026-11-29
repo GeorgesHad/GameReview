@@ -5,9 +5,11 @@ import { password } from '../../../shared/contracts/accounts';
 import type { Account } from '../../../shared/contracts/accounts';
 import { videoLabEnabled } from '../video-poc/config';
 import { appAuth, applicationApi, signOut } from './api';
-import { TeamRoster } from './TeamRoster';
+import { roles, TeamRoster } from './TeamRoster';
+import { CategorySettings, ProfileName } from './CategorySettings';
 
 const teamKey = 'football-review-selected-team';
+const categoryKey = 'football-review-selected-category';
 const overview = '/app';
 const currentPage = window.location.pathname.replace(/\/$/, '');
 
@@ -23,7 +25,7 @@ export default function Application() {
     <main className="mx-auto max-w-5xl space-y-6 px-5 py-8 sm:px-10">
       <header className="flex flex-wrap items-center justify-between gap-4">
         <a href="/" className="text-lg font-semibold text-[#daf3bc] hover:underline">Football Match Review</a>
-        {session && <button className="lab-button" onClick={() => { window.sessionStorage.removeItem(teamKey); void signOut(); }}>Sign out</button>}
+        {session && <button className="lab-button" onClick={() => { window.sessionStorage.removeItem(teamKey); window.sessionStorage.removeItem(categoryKey); void signOut(); }}>Sign out</button>}
       </header>
       {session === undefined ? <p role="status">Checking session…</p> : session
         ? <Workspace key={session.user.id} email={session.user.email ?? ''} />
@@ -65,6 +67,7 @@ function Workspace({ email }: { email: string }) {
   const [error, setError] = useState('');
   const [request, setRequest] = useState(0);
   const [selected, setSelected] = useState(() => window.sessionStorage.getItem(teamKey));
+  const [selectedCategory, setSelectedCategory] = useState(() => window.sessionStorage.getItem(categoryKey));
 
   useEffect(() => {
     const controller = new AbortController();
@@ -78,33 +81,47 @@ function Workspace({ email }: { email: string }) {
   if (error) return <section className="lab-panel space-y-3"><p role="alert" className="lab-error">{error}</p><button className="lab-button" onClick={refresh}>Retry</button></section>;
   if (!account) return <p role="status">Loading your teams…</p>;
   const team = account.teams.find((item) => item.id === selected) ?? account.teams[0];
-  const nav = [{ path: overview, label: 'Overview' }, { path: '/app/password', label: 'Password' }];
-  if (team?.role === 'admin') nav.splice(1, 0, { path: '/app/members', label: 'Team members' });
+  const category = team?.categories.find((item) => item.id === selectedCategory) ?? team?.categories[0];
+  const coach = team?.role === 'coach' || team?.role === 'elevated_coach';
+  const elevated = team?.role === 'elevated_coach';
+  const nav = [{ path: overview, label: 'Overview' }, { path: '/app/password', label: 'Account' }];
+  if (coach && category) nav.splice(1, 0, { path: '/app/members', label: 'Category roster' });
+  if (elevated) nav.splice(-1, 0, { path: '/app/directory', label: 'Team directory' }, { path: '/app/categories', label: 'Categories' });
+  const selectCategory = (id: string) => { setSelectedCategory(id); window.sessionStorage.setItem(categoryKey, id); };
 
   return (
     <>
       <section className="lab-panel space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div><h1 className="text-3xl font-semibold">{team?.name ?? 'Your account'}</h1>
-            {team && <p className="mt-1 text-sm text-[#b9c7bc]">{team.role === 'admin' ? 'Team administrator' : 'Player'}</p>}</div>
-          {account.teams.length > 1 && <label className="lab-label">Active team
-            <select className="lab-input" value={team?.id} onChange={(event) => {
-              setSelected(event.target.value); window.sessionStorage.setItem(teamKey, event.target.value);
-            }}>{account.teams.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
-          </label>}
+            {team && <p className="mt-1 text-sm text-[#b9c7bc]">{roles[team.role]}{category ? ` · ${category.name}` : ''}</p>}</div>
+          <div className="flex flex-wrap gap-3">
+            {account.teams.length > 1 && <label className="lab-label">Active team
+              <select className="lab-input" value={team?.id} onChange={(event) => {
+                setSelected(event.target.value); window.sessionStorage.setItem(teamKey, event.target.value);
+              }}>{account.teams.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
+            </label>}
+            {team && team.categories.length > 1 && <label className="lab-label">Active category
+              <select className="lab-input" value={category?.id} onChange={(event) => selectCategory(event.target.value)}>
+                {team.categories.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+              </select>
+            </label>}
+          </div>
         </div>
         <nav aria-label="Application" className="flex flex-wrap gap-4 border-t border-emerald-100/15 pt-4 text-sm">
           {nav.map(({ path, label }) => <a className="lab-link" href={path} aria-current={currentPage === path ? 'page' : undefined} key={path}>{label}</a>)}
-          {team?.role === 'admin' && videoLabEnabled && <a className="lab-link" href="/video-poc">DEV video lab</a>}
+          {elevated && videoLabEnabled && <a className="lab-link" href="/video-poc">DEV video lab</a>}
         </nav>
       </section>
-      {currentPage === '/app/password' ? <PasswordForm email={email} />
-        : currentPage === '/app/members' ? team?.role === 'admin' ? <TeamRoster key={team.id} teamId={team.id} accountChanged={refresh} />
-          : <section className="lab-panel"><p role="alert">An active team administrator is required to view this roster.</p></section>
+      {currentPage === '/app/password' ? <><ProfileName name={account.displayName} refreshed={refresh} /><PasswordForm email={email} /></>
+        : currentPage === '/app/members' && team && coach && category ? <TeamRoster key={category.id} team={team} category={category} userId={account.userId} />
+        : currentPage === '/app/directory' && team && elevated ? <TeamRoster key={team.id} team={team} userId={account.userId} />
+        : currentPage === '/app/categories' && team && elevated ? <CategorySettings key={team.id} team={team} refreshed={(id) => { if (id) selectCategory(id); refresh(); }} />
+        : ['/app/members', '/app/directory', '/app/categories'].includes(currentPage) ? <section className="lab-panel"><p role="alert">You do not have access to this roster or category management.</p></section>
         : <section className="lab-panel space-y-2">
-          <h2 className="text-xl font-semibold">{team ? team.role === 'admin' ? 'Matches' : 'Match review' : 'No active team'}</h2>
-          <p className="text-sm text-[#b9c7bc]">{team ? team.role === 'admin' ? 'Match management will appear here.' : 'Published match reviews will appear here.'
-            : 'Ask your team administrator to check your membership.'}</p>
+          <h2 className="text-xl font-semibold">{category ? coach ? 'Matches' : 'Match review' : team ? 'No assigned category' : 'No active team'}</h2>
+          <p className="text-sm text-[#b9c7bc]">{category ? coach ? 'Match management will appear here.' : 'Published match reviews will appear here.'
+            : 'Ask an authorized coach to check your membership.'}</p>
         </section>}
     </>
   );

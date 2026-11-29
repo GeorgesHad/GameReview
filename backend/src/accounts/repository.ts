@@ -1,18 +1,21 @@
 import { entityId } from '../../../shared/contracts/accounts';
-import type { Account, LinkedPlayer, Member, MemberUpdate, NewPlayer } from '../../../shared/contracts/accounts';
+import type { Account, Member, MemberUpdate } from '../../../shared/contracts/accounts';
 import { ApiError } from '../error';
 import { serverHeaders, supabaseFetch } from './supabase';
 import type { AuthConfig } from './supabase';
 
 const databaseErrors = {
-  TEAM_ADMIN_REQUIRED: [403, 'An active administrator of this team is required.'],
+  ROSTER_SCOPE_REQUIRED: [403, 'You do not have coaching access to this roster.'],
+  COACH_MANAGEMENT_REQUIRED: [403, 'An elevated coach of this team is required for this change.'],
+  SELF_MANAGEMENT_FORBIDDEN: [403, 'Ask another authorized coach to update your membership.'],
   LINK_APPROVAL_REQUIRED: [403, 'Ask the owner to approve linking this user to the team.'],
   PASSWORD_RESET_RESTRICTED: [403, 'This account requires its own password change or owner recovery.'],
-  MEMBER_NOT_FOUND: [404, 'This membership was not found in the selected team.'],
-  ALREADY_MEMBER: [409, 'This user is already on the roster. Edit their existing membership.'],
-  PLAYER_CODE_TAKEN: [409, 'This player code is already assigned in the team.'],
-  PLAYER_CODE_IMMUTABLE: [409, 'This member already has a stable player code. Keep that code.'],
-  LAST_TEAM_ADMIN: [409, 'Keep at least one active administrator on the team.'],
+  MEMBER_NOT_FOUND: [404, 'This membership was not found in the selected roster.'],
+  CATEGORY_NOT_FOUND: [404, 'This category was not found in the selected team.'],
+  CATEGORY_NAME_TAKEN: [409, 'A category already uses this name in the team.'],
+  MEMBERSHIP_UNAVAILABLE: [409, 'This account already has a membership. An elevated coach can reactivate it if needed.'],
+  LAST_ELEVATED_COACH: [409, 'Keep at least one active elevated coach on the team.'],
+  COACH_TRANSITION_REQUIRED: [409, 'Change the role to regular coach before elevating or changing to player.'],
   PASSWORD_RESET_PENDING: [409, 'A password reset is still in progress. Try again in two minutes.'],
 } as const;
 
@@ -21,26 +24,39 @@ export class AccountsRepository {
 
   me() { return this.rpc<Account>('app_me'); }
 
-  roster(team: string, after: string | null) {
-    return this.rpc<Member[]>('app_roster', { p_team: team, p_after: after });
+  updateProfile(displayName: string) {
+    return this.rpc('app_update_profile', { p_name: displayName });
   }
 
-  checkCreation(team: string, playerCode: string) {
-    return this.rpc('app_check_player_creation', { p_team: team, p_code: playerCode });
+  roster(team: string, category: string | null, after: string | null) {
+    return this.rpc<Member[]>('app_org_roster', { p_team: team, p_category: category, p_after: after });
   }
 
-  addPlayer(team: string, userId: string, player: NewPlayer | LinkedPlayer, link: boolean) {
-    return this.rpc<string>('app_add_player', { p_team: team, p_user: userId, p_name: player.displayName,
-      p_code: player.playerCode, p_shirt: player.shirtNumber, p_link: link });
+  saveCategory(team: string, category: string | null, name: string) {
+    return this.rpc<string>('app_save_category', { p_team: team, p_category: category, p_name: name });
+  }
+
+  checkProvisioning(team: string, category: string, role: 'player' | 'coach') {
+    return this.rpc('app_check_provisioning', { p_team: team, p_category: category, p_role: role });
+  }
+
+  addMember(team: string, category: string, userId: string, displayName: string, role: 'player' | 'coach', link: boolean) {
+    return this.rpc<string>('app_org_add_member', { p_team: team, p_category: category, p_user: userId,
+      p_name: displayName, p_role: role, p_link: link });
+  }
+
+  updateCategoryMember(team: string, category: string, id: string, displayName: string | null, remove: boolean) {
+    return this.rpc('app_update_category_member', { p_team: team, p_category: category, p_member: id,
+      p_name: displayName, p_remove: remove });
   }
 
   updateMember(team: string, id: string, member: MemberUpdate) {
-    return this.rpc('app_update_member', { p_team: team, p_member: id, p_name: member.displayName,
-      p_code: member.playerCode, p_shirt: member.shirtNumber, p_role: member.role, p_active: member.active });
+    return this.rpc('app_update_team_member', { p_team: team, p_member: id, p_name: member.displayName,
+      p_role: member.role, p_active: member.active });
   }
 
-  beginReset(team: string, member: string) {
-    return this.rpc<{ userId: string; lease: string }>('app_begin_password_reset', { p_team: team, p_member: member });
+  beginReset(team: string, category: string | null, member: string) {
+    return this.rpc<{ userId: string; lease: string }>('app_begin_password_reset', { p_team: team, p_category: category, p_member: member });
   }
 
   async finishReset(userId: string, lease: string) {

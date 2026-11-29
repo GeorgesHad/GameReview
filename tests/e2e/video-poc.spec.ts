@@ -83,7 +83,7 @@ test('retries and resumes a direct original upload, plays a range, and deletes i
   });
 
   async function signIn() {
-    await expect(page.getByRole('heading', { name: 'DEV admin sign-in' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'DEV elevated coach sign-in' })).toBeVisible();
     await page.getByLabel('Email').fill('owner@example.test');
     await page.getByLabel('Password').fill('fixture-only');
     await page.getByRole('button', { name: 'Sign in' }).click();
