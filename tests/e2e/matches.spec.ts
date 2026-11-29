@@ -117,6 +117,11 @@ test('recovers a match upload after reload and appends a previewed CSV without l
       expect(data.importId).toBe(importId);
       return route.fulfill({ json: { imported: 2, replayed: true } });
     }
+    if (path.endsWith('/notes/delete-selected')) {
+      expect(request.postDataJSON()).toEqual({ notes: [secondNoteId], confirm: true });
+      notes = notes.filter((note) => note.id !== secondNoteId);
+      return route.fulfill({ status: 204 });
+    }
     if (path.endsWith('/notes/change-recording')) {
       const data = request.postDataJSON();
       expect(data.recording).toBe(secondId);
@@ -149,13 +154,13 @@ test('recovers a match upload after reload and appends a previewed CSV without l
   await page.getByRole('button', { name: 'Resume upload' }).click();
   await expect(page.getByText('Recording uploaded and verified.')).toBeVisible();
   expect(puts).toBe(1);
-  await page.getByText('Import analysis CSV', { exact: true }).click();
+  await page.getByText('Import analysis', { exact: true }).click();
   await page.getByLabel('UTF-8 notes CSV').setInputFiles({ buffer: Buffer.from(csv), name: 'notes.csv', mimeType: 'text/csv' });
   const camera = page.getByRole('combobox', { name: /Camera 1.*2 notes/ });
   await expect(camera).toHaveValue('');
   await expect(page.getByRole('button', { name: 'Confirm and append notes' })).toHaveCount(0);
   await camera.selectOption(recording!.id);
-  await page.getByRole('button', { name: 'Validate mappings' }).click();
+  await page.getByRole('button', { name: 'Confirm video selection' }).click();
   await expect(page.getByRole('cell', { name: 'First half', exact: true })).toHaveCount(2);
   expect(notes).toHaveLength(0);
   await page.getByRole('button', { name: 'Confirm and append notes' }).click();
@@ -163,23 +168,32 @@ test('recovers a match upload after reload and appends a previewed CSV without l
   await page.getByRole('button', { name: 'Retry confirmation' }).click();
   await expect(page.getByText('2 notes imported.')).toBeVisible();
 
-  await page.getByRole('combobox', { name: 'Filter by recording' }).selectOption(recording!.id);
+  await page.getByRole('combobox', { name: 'Filter by video' }).selectOption(recording!.id);
   await page.getByRole('button', { name: 'Filter notes' }).click();
-  await page.getByRole('button', { name: 'Select all visible notes' }).click();
+  await page.getByRole('checkbox', { name: 'Select all visible notes' }).check();
   await expect(page.getByText('2 selected', { exact: true })).toBeVisible();
-  await page.getByRole('combobox', { name: 'Target recording' }).selectOption(secondId);
-  await page.getByRole('button', { name: 'Change recording' }).click();
+  await page.getByRole('combobox', { name: 'Target video' }).selectOption(secondId);
+  await page.getByRole('button', { name: 'Change video' }).click();
   await expect(page.getByRole('alert')).toContainText(`${noteText} · ends 00:00:02`);
   expect(notes.every((note) => note.recording === recording!.id)).toBe(true);
   await page.getByRole('button', { name: 'Clear selection' }).click();
   await page.getByRole('checkbox', { name: 'Select note Hold shape' }).check();
-  await page.getByRole('combobox', { name: 'Target recording' }).selectOption(secondId);
-  await page.getByRole('button', { name: 'Change recording' }).click();
+  await page.getByRole('combobox', { name: 'Target video' }).selectOption(secondId);
+  await page.getByRole('button', { name: 'Change video' }).click();
   await expect(page.getByText('1 note moved.')).toBeVisible();
   await expect(page.getByText('Hold shape', { exact: true })).toHaveCount(0);
-  await page.getByRole('combobox', { name: 'Filter by recording' }).selectOption(secondId);
+  await page.getByRole('combobox', { name: 'Filter by video' }).selectOption(secondId);
   await page.getByRole('button', { name: 'Filter notes' }).click();
   await expect(page.getByText('Hold shape', { exact: true })).toBeVisible();
+  await page.getByRole('checkbox', { name: 'Select note Hold shape' }).check();
+  await expect(page.getByText('1 selected', { exact: true })).toBeVisible();
+  page.once('dialog', (dialog) => dialog.dismiss());
+  await page.getByRole('button', { name: 'Delete selected notes' }).click();
+  await expect(page.getByText('Hold shape', { exact: true })).toBeVisible();
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.getByRole('button', { name: 'Delete selected notes' }).click();
+  await expect(page.getByText('1 note deleted.')).toBeVisible();
+  await expect(page.getByText('Hold shape', { exact: true })).toHaveCount(0);
   expect(mediaGets).toBe(0);
   await expect(page.locator('video')).toHaveCount(0);
 });

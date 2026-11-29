@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { maxRecordingChanges, parseTimestamp, timestamp } from '../../../shared/contracts/matches';
 import type { MatchDetail, Note, NoteRecordingResult, Page, Player } from '../../../shared/contracts/matches';
@@ -23,6 +23,13 @@ export function AnalysisPanel({ path, match, staff, refresh }: {
   const [conflicts, setConflicts] = useState<Extract<NoteRecordingResult, { conflicts: unknown }>>();
   const visible = page?.items ?? [];
   const chosen = visible.filter((note) => selected.has(note.id));
+  const selectAll = useRef<HTMLInputElement>(null);
+  const allSelected = !!visible.length && chosen.length === visible.length;
+
+  useEffect(() => {
+    if (selectAll.current) selectAll.current.indeterminate = chosen.length > 0 && !allSelected;
+  }, [chosen.length, allSelected]);
+
   const targets = recordings.filter((item) => item.status === 'ready');
 
   useEffect(() => {
@@ -108,6 +115,22 @@ export function AnalysisPanel({ path, match, staff, refresh }: {
     finally { setBusy(false); }
   }
 
+  async function removeSelected() {
+    const count = chosen.length;
+    if (!count || !window.confirm(`Permanently delete ${count} selected note${count === 1 ? '' : 's'}?`)) return;
+    setBusy(true);
+    setError('');
+    setMessage('');
+    try {
+      await send(`${base}/delete-selected`, 'POST', { notes: chosen.map((note) => note.id), confirm: true });
+      clearSelection();
+      setPage((current) => current && { ...current, items: current.items.filter((note) => !selected.has(note.id)) });
+      setEditing(undefined);
+      saved(`${count} note${count === 1 ? '' : 's'} deleted.`);
+    } catch (cause) { setError((cause as Error).message); }
+    finally { setBusy(false); }
+  }
+
   async function remove(note: Note) {
     if (!window.confirm('Permanently delete this analysis note?')) return;
     setBusy(true);
@@ -133,8 +156,8 @@ export function AnalysisPanel({ path, match, staff, refresh }: {
     {staff && editing && <NoteForm key={editing === 'new' ? 'new' : editing.id} path={base} players={players} recordings={recordings}
       note={editing === 'new' ? undefined : editing} close={() => setEditing(undefined)} saved={() => { setEditing(undefined); saved('Note saved.'); }} />}
     <form onSubmit={filters} className="flex flex-wrap items-end gap-3">
-      <label className="lab-label">Filter by recording<select name="recording" className="lab-input">
-        <option value="">All recordings</option>{recordings.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}
+      <label className="lab-label">Filter by video<select name="recording" className="lab-input">
+        <option value="">All videos</option>{recordings.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}
       </select></label>
       {staff && <label className="lab-label">Filter by player<select name="player" className="lab-input">
         <option value="">All players</option>{players.map((player) => <option key={player.id} value={player.id}>{player.name}{player.username && ` (@${player.username})`}</option>)}
@@ -142,21 +165,24 @@ export function AnalysisPanel({ path, match, staff, refresh }: {
       <label className="lab-label">At timestamp<input name="at" className="lab-input" placeholder="HH:MM:SS" maxLength={12} /></label>
       <button className="lab-button" disabled={busy}>Filter notes</button>
     </form>
-    {staff && !!visible.length && <div className="space-y-3 border-t border-white/15 pt-3">
+    {staff && !!visible.length && <div className="note-toolbar">
       <div className="flex flex-wrap items-center gap-2">
-        <button className="lab-button" disabled={busy || visible.length > maxRecordingChanges}
-          onClick={() => { setSelected(new Set(visible.map((note) => note.id))); setConflicts(undefined); }}>Select all visible notes</button>
+        <label className="note-check"><input ref={selectAll} type="checkbox" checked={allSelected}
+          disabled={busy || visible.length > maxRecordingChanges}
+          onChange={(event) => { if (event.target.checked) setSelected(new Set(visible.map((note) => note.id))); else clearSelection(); setConflicts(undefined); }}
+        />Select all visible notes</label>
         <button className="lab-button" disabled={busy || !chosen.length} onClick={clearSelection}>Clear selection</button>
+        {!!chosen.length && <button className="lab-button note-danger" disabled={busy} onClick={() => void removeSelected()}>Delete selected notes</button>}
         <span aria-live="polite">{chosen.length} selected</span>
       </div>
       {visible.length > maxRecordingChanges && <p>Select up to {maxRecordingChanges} notes or narrow the filters.</p>}
       {!!chosen.length && <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => void changeRecording(event)}>
-        <label className="lab-label">Target recording<select className="lab-input" name="target" required defaultValue="" disabled={busy}
+        <label className="lab-label">Target video<select className="lab-input" name="target" required defaultValue="" disabled={busy}
           onChange={() => setConflicts(undefined)}>
-          <option value="">Choose an available recording</option>
+          <option value="">Choose an available video</option>
           {targets.map((item) => <option key={item.id} value={item.id}>{item.title} · {timestamp(item.durationMs)}</option>)}
         </select></label>
-        <button className="lab-button lab-primary" disabled={busy || !targets.length}>Change recording</button>
+        <button className="lab-button lab-primary" disabled={busy || !targets.length}>Change video</button>
       </form>}
       {conflicts && <div role="alert" className="lab-error">
         <p>No notes moved. These notes end after the target duration ({timestamp(conflicts.durationMs)}).</p>
@@ -164,19 +190,19 @@ export function AnalysisPanel({ path, match, staff, refresh }: {
           <li key={id}>{visible.find((note) => note.id === id)?.text.slice(0, 100) ?? id} · ends {timestamp(endMs)}</li>)}</ul>
       </div>}
     </div>}
-    {!page ? !error && <p role="status">Loading notes…</p> : page.items.length ? <ul className="divide-y divide-white/15">
-      {page.items.map((note) => <li key={note.id} className="space-y-2 break-words py-3">
-        {staff && <label className="flex items-center gap-2 text-sm">
+    {!page ? !error && <p role="status">Loading notes…</p> : page.items.length ? <ul className="space-y-2">
+      {page.items.map((note) => <li key={note.id} className="note-card" data-selected={selected.has(note.id)}>
+        {staff && <label className="note-check">
           <input type="checkbox" checked={selected.has(note.id)} onChange={() => toggle(note.id)}
             disabled={busy || (!selected.has(note.id) && chosen.length >= maxRecordingChanges)}
             aria-label={`Select note ${note.text.slice(0, 80)}`} />Select note
         </label>}
         <p className="font-semibold">{recordings.find((item) => item.id === note.recording)?.title ?? 'Recording'} · {timestamp(note.startMs)} – {timestamp(note.endMs)}</p>
-        <p className="text-sm text-[#b9c7bc]">{note.audience === 'category' ? 'All category players' : staff ? note.players.map((player) => player.name).join(', ') : 'Assigned to you'}</p>
+        <p className="text-sm text-[#b9c7bc]">{note.audience === 'category' ? 'All players' : staff ? note.players.map((player) => player.name).join(', ') : 'Assigned to you'}</p>
         <p className="whitespace-pre-wrap">{note.text}</p>
         {staff && <div className="flex gap-2">
           <button className="lab-button" disabled={busy} onClick={() => setEditing(note)}>Edit note</button>
-          <button className="lab-button" disabled={busy} onClick={() => void remove(note)}>Delete note</button>
+          <button className="lab-button note-danger" disabled={busy} onClick={() => void remove(note)}>Delete note</button>
         </div>}
       </li>)}
     </ul> : <p>No analysis notes match this view.</p>}

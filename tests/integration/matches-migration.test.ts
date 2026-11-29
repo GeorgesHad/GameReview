@@ -317,3 +317,34 @@ it('atomically moves notes while preserving timelines, historical assignments an
   try { await expect(move(next)).rejects.toMatchObject({ code: '42501' }); }
   finally { await db.exec('reset role'); }
 });
+
+it('atomically deletes only selected notes and assignments from authorized draft and published matches', async () => {
+  const [match, other] = await Promise.all([makeMatch(), makeMatch()]);
+  const recording = id(80);
+  const otherRecording = id(81);
+  await readyRecording(match, recording, 8000, 'Full');
+  await readyRecording(other, otherRecording, 8000, 'Other');
+  const data = { recording, startMs: 0, endMs: 2000, audience: 'assigned', players: [firstM], text: 'Review the press' };
+  const firstNote = await analysis<{ id: string }>(coach, match, 'save', data);
+  const secondNote = await analysis<{ id: string }>(coach, match, 'save', { ...data, text: 'Team shape', audience: 'category', players: [] });
+  const kept = await analysis<{ id: string }>(coach, match, 'save', { ...data, text: 'Keep this note' });
+  const elsewhere = await analysis<{ id: string }>(coach, other, 'save', { ...data, recording: otherRecording });
+  const remove = (notes: string[], actor = coach, scope = category, target = match) =>
+    sql('select app_delete_match_notes($1,$2,$3,$4,$5) as value', actor, team, scope, target, notes);
+
+  await expect(remove([firstNote.id, elsewhere.id])).rejects.toMatchObject({ message: 'NOTE_NOT_FOUND' });
+  await expect(remove([firstNote.id, id(99)])).rejects.toMatchObject({ message: 'NOTE_NOT_FOUND' });
+  await expect(remove([firstNote.id, firstNote.id])).rejects.toMatchObject({ message: 'NOTE_NOT_FOUND' });
+  await expect(remove([firstNote.id], first)).rejects.toMatchObject({ message: 'MATCH_SCOPE_REQUIRED' });
+  await expect(remove([firstNote.id], coach, otherCategory)).rejects.toMatchObject({ message: 'MATCH_SCOPE_REQUIRED' });
+  expect(await analysis(coach, match, 'list')).toHaveLength(3);
+  expect(await sql('select count(*)::int as value from note_assignments where note_id = $1', firstNote.id)).toBe(1);
+
+  await remove([elsewhere.id], coach, category, other);
+  await matches(coach, match, 'publish');
+  await remove([firstNote.id, secondNote.id], admin);
+  expect(await analysis(first, match, 'list')).toMatchObject([{ id: kept.id, recording, text: 'Keep this note' }]);
+  expect(await analysis(second, match, 'list')).toEqual([]);
+  expect(await matches(first, match, 'detail')).toMatchObject({ status: 'published', recordings: [{ id: recording }] });
+  expect(await sql('select count(*)::int as value from note_assignments where note_id = $1', firstNote.id)).toBe(0);
+});

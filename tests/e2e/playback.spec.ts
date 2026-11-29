@@ -1,0 +1,199 @@
+import { createReadStream } from 'node:fs';
+import { stat } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { expect, test } from '@playwright/test';
+import type { Page } from '@playwright/test';
+
+const team = '8be46735-cf65-4baf-8610-a300114ecf48';
+const category = 'df370e04-e410-4999-86c0-e73c014bbbe2';
+const secondCategory = 'fb1370b3-b5df-4eb6-8fb9-6f57f2fc7526';
+const match = 'f32ccddc-fb82-4ef4-9c00-24c60d3f066b';
+const first = 'a58701af-1f73-44fc-ace0-6d039a5860c3';
+const second = '0a8701af-1f73-44fc-ace0-6d039a5860c3';
+const user = { id: '15d1490e-f758-4e1e-bcf2-c2d4fa63bf9d', aud: 'authenticated' };
+const root = `/api/v1/teams/${team}/categories`;
+const base = `${root}/${category}/matches`;
+const auth = 'https://project-fixture.supabase.co';
+
+async function rangeServer(file: string, throttle: boolean) {
+  const { size } = await stat(file);
+  const requests: { start: number; ranged: boolean; path: string }[] = [];
+  let transferred = 0;
+  const server = createServer((request, response) => {
+    const range = /^bytes=(\d+)-(\d*)$/.exec(request.headers.range ?? '');
+    const start = range ? Number(range[1]) : 0;
+    const end = range?.[2] ? Math.min(size - 1, Number(range[2])) : size - 1;
+    requests.push({ start, ranged: !!range, path: request.url ?? '' });
+    response.writeHead(range ? 206 : 200, {
+      'Accept-Ranges': 'bytes', 'Content-Type': 'video/mp4', 'Cache-Control': 'private, no-store',
+      'Content-Length': end - start + 1, ...(range && { 'Content-Range': `bytes ${start}-${end}/${size}` }),
+    });
+    const stream = createReadStream(file, { start, end });
+    const send = async () => {
+      for await (const chunk of stream) {
+        if (response.destroyed) return;
+        transferred += chunk.length;
+        if (!response.write(chunk)) await new Promise<void>((resolve) => {
+          const resume = () => { response.off('drain', resume); response.off('close', resume); resolve(); };
+          response.once('drain', resume);
+          response.once('close', resume);
+        });
+        if (throttle) await new Promise((resolve) => setTimeout(resolve, 12));
+      }
+      response.end();
+    };
+    void send().catch(() => response.destroy());
+    response.on('close', () => stream.destroy());
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  if (!address || typeof address === 'string') throw new Error('Range server did not start');
+  return {
+    origin: `http://127.0.0.1:${address.port}`, size, requests, transferred: () => transferred,
+    close: () => new Promise<void>((resolve) => { server.close(() => resolve()); server.closeAllConnections(); }),
+  };
+}
+
+async function setup(page: Page, origin: string, durationMs = 6000, large = false) {
+  const jwtHeader = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
+  const access = `${jwtHeader}.${Buffer.from(JSON.stringify({ sub: user.id, exp: Date.now() / 1000 + 1800 })).toString('base64url')}.fixture`;
+  const signed: string[] = [];
+  const summary = { id: match, opponent: 'Green Rovers', date: '2026-11-29', status: 'published', deleting: false,
+    competition: 'Cup', result: '2–1', venue: 'home' };
+  const recordings = [{ id: second, title: 'Second half', order: 2 }, { id: first, title: 'First half', order: 1 }]
+    .map((item) => ({ ...item, durationMs, status: 'ready' }));
+  const notes = [
+    { id: 'note-3', startMs: 1000, endMs: 1600, recording: second, audience: 'category', text: 'Press together' },
+    { id: 'note-2', startMs: large ? 220_000 : 2300, endMs: large ? 221_000 : 2900, recording: first, audience: 'assigned', text: 'Late run' },
+    { id: 'note-1', startMs: large ? 65_000 : 1000, endMs: large ? 66_000 : 1600, recording: first, audience: 'assigned', text: 'Watch the space' },
+  ];
+
+  await page.route(`${auth}/**`, (route) => {
+    const headers = { 'Access-Control-Allow-Origin': 'http://127.0.0.1:4173', 'Access-Control-Allow-Methods': 'GET, OPTIONS',
+      'Access-Control-Allow-Headers': 'apikey, authorization, content-type, x-client-info, x-supabase-api-version' };
+    return route.request().method() === 'OPTIONS' ? route.fulfill({ status: 204, headers }) : route.fulfill({ json: user, headers });
+  });
+  await page.route('**/api/v1/auth/password', (route) => route.fulfill({ json: { access_token: access, refresh_token: 'fixture-refresh' } }));
+  await page.route('**/api/v1/me', (route) => route.fulfill({ json: {
+    userId: user.id, displayName: 'Player', username: 'player', videoLabTeamId: null,
+    teams: [{ id: team, name: 'Green FC', role: 'player', categories: [{ id: category, name: 'Senior' }, { id: secondCategory, name: 'Cup side' }] }],
+  } }));
+  await page.route(`**${root}/**`, async (route) => {
+    const url = new URL(route.request().url());
+    expect(route.request().headers().authorization).toBe(`Bearer ${access}`);
+    if (url.pathname === base) return route.fulfill({ json: { items: [summary], next: null } });
+    if (url.pathname === `${root}/${secondCategory}/matches`) return route.fulfill({ json: { items: [], next: null } });
+    if (url.pathname === `${base}/${match}`) return route.fulfill({ json: { ...summary, recordings } });
+    if (url.pathname === `${base}/${match}/notes`) {
+      return route.fulfill({ json: url.searchParams.has('after') ? { items: notes.slice(1), next: null } : { items: notes.slice(0, 1), next: 'note-3' } });
+    }
+    const playback = /\/recordings\/([^/]+)\/playback$/.exec(url.pathname)?.[1];
+    if (playback) {
+      signed.push(playback);
+      return route.fulfill({ json: { url: `${origin}/${playback}.mp4`, expiresIn: 1800 } });
+    }
+    return route.fulfill({ status: 404 });
+  });
+
+  await page.goto('/app');
+  await page.getByLabel('Username').fill('player');
+  await page.getByLabel('Password').fill('fixture-password');
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page.getByText(/2–1.*Cup/)).toBeVisible();
+  await page.getByRole('link', { name: 'Green Rovers' }).click();
+  await expect(page.getByRole('heading', { name: 'My notes (3)' })).toBeVisible();
+  return signed;
+}
+
+test('plays manual and automatic highlights, advances full match video, and supports zoom and cancellation', async ({ page, isMobile }) => {
+  const media = await rangeServer('tests/fixtures/video-poc.mp4', false);
+  try {
+    const signed = await setup(page, media.origin);
+    const video = page.locator('video');
+    await expect(video).not.toHaveAttribute('src');
+    expect(signed).toEqual([]);
+    expect(media.requests).toEqual([]);
+    const note = (text: string) => page.getByRole('button', { name: new RegExp(text) });
+    await expect(page.getByRole('listitem').first()).toContainText('Watch the space');
+    await expect(note('Press together')).toContainText('All players');
+
+    await note('Late run').click();
+    await expect.poll(() => video.evaluate((item) => (item as HTMLVideoElement).currentTime)).toBeGreaterThanOrEqual(2.3);
+    await expect.poll(() => video.evaluate((item) => (item as HTMLVideoElement).paused && Math.abs((item as HTMLVideoElement).currentTime - 2.9) < 0.12)).toBe(true);
+    const viewport = page.getByLabel('Video viewport');
+    const before = signed.length;
+    if (isMobile) {
+      const box = (await viewport.boundingBox())!;
+      const cdp = await page.context().newCDPSession(page);
+      const y = box.y + box.height / 2;
+      const x = box.x + box.width / 2;
+      const points = (span: number) => [{ x: x - span, y, id: 1 }, { x: x + span, y, id: 2 }];
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: points(24) });
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: points(52) });
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await expect(video).not.toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 0)');
+    } else {
+      await viewport.hover();
+      await page.mouse.wheel(0, -1200);
+      await expect(page.getByLabel('Video magnification')).toHaveText('4×');
+      const box = (await viewport.boundingBox())!;
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width * 0.75, box.y + box.height * 0.65);
+      await page.mouse.up();
+      await expect(video).not.toHaveCSS('transform', 'matrix(4, 0, 0, 4, 0, 0)');
+    }
+    await page.getByRole('button', { name: 'Reset zoom' }).click();
+    await expect(page.getByLabel('Video magnification')).toHaveText('1×');
+    expect(signed).toHaveLength(before);
+    await page.getByRole('button', { name: 'Fullscreen', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Exit fullscreen' })).toBeVisible();
+    await page.getByRole('button', { name: 'Zoom in' }).click();
+    await expect(page.getByLabel('Video magnification')).toHaveText('1.25×');
+    await page.getByRole('button', { name: 'Exit fullscreen' }).click();
+
+    await page.getByRole('button', { name: 'Replay highlight' }).click();
+    await expect.poll(() => video.evaluate((item) => (item as HTMLVideoElement).paused)).toBe(false);
+    await page.getByRole('button', { name: 'Pause', exact: true }).click();
+    await expect.poll(() => video.evaluate((item) => (item as HTMLVideoElement).paused)).toBe(true);
+    await page.getByRole('button', { name: 'Play all highlights' }).click();
+    await expect(note('Watch the space')).toHaveAttribute('aria-current', 'true');
+    await page.getByRole('button', { name: 'Next highlight' }).click();
+    await expect(note('Late run')).toHaveAttribute('aria-current', 'true');
+    await expect(note('Press together')).toHaveAttribute('aria-current', 'true', { timeout: 6000 });
+    await expect.poll(() => video.evaluate((item) => (item as HTMLVideoElement).paused && Math.abs((item as HTMLVideoElement).currentTime - 1.6) < 0.12)).toBe(true);
+    expect(signed).toEqual([first, second]);
+
+    await page.getByRole('button', { name: 'Watch match' }).click();
+    await expect(video).toHaveAttribute('src', new RegExp(first));
+    await expect(page.getByLabel('Video position')).toBeEnabled();
+    await video.evaluate((item) => { const media = item as HTMLVideoElement; media.currentTime = media.duration - 0.05; });
+    await expect(video).toHaveAttribute('src', new RegExp(second));
+    await page.getByRole('button', { name: 'Watch my highlights' }).click();
+    await expect(video).not.toHaveAttribute('src');
+    await page.getByLabel('Active category').selectOption(secondCategory);
+    await expect(page.getByText('No published matches in this category.')).toBeVisible();
+  } finally { await media.close(); }
+});
+
+test('uses real HTTP ranges when jumping to separate highlights', async ({ page }) => {
+  const large = process.env.PLAYBACK_RANGE_MP4;
+  const media = await rangeServer(large ?? 'tests/fixtures/video-poc.mp4', !!large);
+  try {
+    await setup(page, media.origin, large ? 240_000 : 6000, !!large);
+    const video = page.locator('video');
+    for (const [label, start, end] of [['Late run', large ? 220 : 2.3, large ? 221 : 2.9],
+      ['Watch the space', large ? 65 : 1, large ? 66 : 1.6]] as const) {
+      await page.getByRole('button', { name: new RegExp(label) }).click();
+      await expect.poll(() => video.evaluate((item) => (item as HTMLVideoElement).currentTime)).toBeGreaterThanOrEqual(start - 0.05);
+      await expect.poll(() => video.evaluate((item, boundary) => (item as HTMLVideoElement).paused && Math.abs((item as HTMLVideoElement).currentTime - boundary) < 0.15, end)).toBe(true);
+    }
+    await page.getByRole('button', { name: 'Stop video' }).click();
+    expect(media.requests.some((request) => request.ranged)).toBe(true);
+    if (large) {
+      console.info(`Range fixture: ${media.transferred()} bytes served of ${media.size} across ${media.requests.length} requests`);
+      expect(media.requests.some((request) => request.start > media.size / 2)).toBe(true);
+      expect(media.transferred()).toBeLessThan(media.size / 2);
+    }
+  } finally { await media.close(); }
+});

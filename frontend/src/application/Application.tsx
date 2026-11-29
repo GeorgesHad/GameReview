@@ -88,7 +88,11 @@ function Workspace() {
   const nav = [{ path: overview, label: 'Matches' }, { path: '/app/password', label: 'Account' }];
   if (coach && category) nav.splice(1, 0, { path: '/app/members', label: 'Category roster' });
   if (admin) nav.splice(-1, 0, { path: '/app/directory', label: 'Team directory' }, { path: '/app/categories', label: 'Categories' });
-  const selectCategory = (id: string) => { setSelectedCategory(id); window.sessionStorage.setItem(categoryKey, id); };
+  const selectCategory = (id: string) => {
+    setSelectedCategory(id);
+    window.sessionStorage.setItem(categoryKey, id);
+    if (currentPage.startsWith('/app/matches/')) window.location.assign(overview);
+  };
 
   return (
     <>
@@ -100,6 +104,7 @@ function Workspace() {
             {account.teams.length > 1 && <label className="lab-label">Active team
               <select className="lab-input" value={team?.id} onChange={(event) => {
                 setSelected(event.target.value); window.sessionStorage.setItem(teamKey, event.target.value);
+                if (currentPage.startsWith('/app/matches/')) window.location.assign(overview);
               }}>{account.teams.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
             </label>}
             {team && team.categories.length > 1 && <label className="lab-label">Active category

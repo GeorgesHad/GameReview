@@ -17,9 +17,13 @@ export async function signOut() {
   }
 }
 
+export class ApplicationRequestError extends Error {
+  constructor(readonly status: number, message: string) { super(message); }
+}
+
 export async function applicationResponse(path: string, init: RequestInit = {}) {
   const { data: { session } } = await appAuth.auth.getSession();
-  if (!session) throw new Error('Your session ended. Sign in again.');
+  if (!session) throw new ApplicationRequestError(401, 'Your session ended. Sign in again.');
   const headers = new Headers(init.headers);
   headers.set('Authorization', `Bearer ${session.access_token}`);
   if (init.body) headers.set('Content-Type', 'application/json');
@@ -27,13 +31,13 @@ export async function applicationResponse(path: string, init: RequestInit = {}) 
   if (response.status === 401 && !init.signal?.aborted) {
     const latest = await appAuth.auth.getSession();
     if (latest.data.session?.access_token === session.access_token) await signOut();
-    throw new Error('Your session ended. Sign in again.');
+    throw new ApplicationRequestError(401, 'Your session ended. Sign in again.');
   }
   if (!response.ok) {
     const data = await response.json().catch(() => null);
     const requestId = response.headers.get('X-Request-ID');
     const message = data?.error?.message ?? 'The request failed. Try again.';
-    throw new Error(requestId ? `${message} Request ID: ${requestId}.` : message);
+    throw new ApplicationRequestError(response.status, requestId ? `${message} Request ID: ${requestId}.` : message);
   }
   return response;
 }

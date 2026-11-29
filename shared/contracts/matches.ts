@@ -18,11 +18,10 @@ export const maxCsvBytes = 32_768;
 export const maxImportRows = 50;
 export const maxImportRecipients = 20;
 export const maxRecordingChanges = 500;
-export const noteRecordingInput = z.strictObject({
-  recording: entityId,
-  notes: z.array(entityId).check(z.minLength(1), z.maxLength(maxRecordingChanges),
-    z.refine((ids) => new Set(ids.map((id) => id.toLowerCase())).size === ids.length)),
-});
+const selectedNotes = z.array(entityId).check(z.minLength(1), z.maxLength(maxRecordingChanges),
+  z.refine((ids) => new Set(ids.map((id) => id.toLowerCase())).size === ids.length));
+export const noteRecordingInput = z.strictObject({ recording: entityId, notes: selectedNotes });
+export const deleteNotesInput = z.strictObject({ notes: selectedNotes, confirm: z.literal(true) });
 export const noteInput = z.strictObject({
   recording: entityId,
   startMs: z.int().check(z.minimum(0), z.maximum(86_400_000)),

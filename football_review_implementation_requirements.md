@@ -287,7 +287,7 @@ Use a documented `/api/v1` namespace and ordinary JSON/HTTP contracts. Example r
 | `/teams/{teamId}/matches` | List/create/read/edit; publish/archive/restore/delete actions |
 | Match recordings | Add/name/reorder recordings; playback authorization; initiate restoration |
 | Upload sessions | Initiate, sign parts, resume/list parts, complete, abort |
-| Match notes | Authorized list, coach CRUD and bulk recording changes, CSV mapping/preview/commit |
+| Match notes | Authorized list, coach CRUD, bulk deletion and bulk recording changes, CSV mapping/preview/commit |
 | Storage | Environment/team usage, reserved capacity, coach cleanup status |
 | Health/version | Minimal deployment identification and health; no secrets |
 
@@ -396,3 +396,8 @@ Remaining implementation checks: current provider limits, supported presigned mu
 - Apply zoom and pan in the browser. These controls must not increase video bandwidth or storage usage.
 - Opening personal notes must not initialize a video source or download footage.
 - Use HTTP Range Requests for highlight playback and minimize unnecessary buffering. Verify actual transfer sizes on large recordings, including seeks beyond buffered regions and transitions between highlights.
+
+- The player begins with the authorized notes and video metadata. Explicitly choose **Watch match**, a video or a highlight to request footage. The shared native player handles coach previews, player speed from 0.25× to 2×, 1× to 4× zoom and fullscreen or an expanded view.
+- Order the highlight queue by video order, start timestamp and stable note identity. Allow pause, replay and next or previous highlight. Stop a superseded selection when a mode or note changes.
+- Renew playback authorization through the existing scoped endpoint. Preserve the current clip, position, speed and view during renewal when the browser supports it. Stop after an authorization denial.
+- Staff can delete selected visible notes from draft or published matches with explicit confirmation. Reject the entire selection if any note is outside the match or cannot be deleted. Preserve videos and unselected notes.

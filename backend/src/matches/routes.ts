@@ -4,7 +4,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod/mini';
 import type { ZodMiniType } from 'zod/mini';
 import { entityId } from '../../../shared/contracts/accounts';
-import { csvImportInput, csvPreviewInput, matchInput, maxCsvBytes, noteInput, noteRecordingInput, orderInput, parseTimestamp, recordingInput, recordingTitle, timestamp } from '../../../shared/contracts/matches';
+import { csvImportInput, csvPreviewInput, deleteNotesInput, matchInput, maxCsvBytes, noteInput, noteRecordingInput, orderInput, parseTimestamp, recordingInput, recordingTitle, timestamp } from '../../../shared/contracts/matches';
 import type { ImportResult, MatchDetail, MatchSummary, Note, NoteRecordingResult, Page, Player } from '../../../shared/contracts/matches';
 import { authConfig } from '../accounts/routes';
 import { verifySupabaseUser } from '../accounts/supabase';
@@ -163,6 +163,13 @@ matchRoutes.get(notes, async (c) => {
   const time = at ? parseTimestamp(at) : null;
   if (at && time === null) throw new ApiError(422, 'INVALID_TIMESTAMP', 'Use HH:MM:SS or HH:MM:SS.mmm.');
   return c.json(page(await db.analysis<Note[]>('list', { recording: filter('recording'), player: filter('player'), after: filter('after'), at: time })));
+});
+
+matchRoutes.post(`${notes}/delete-selected`, metadataBody, async (c) => {
+  const db = await matchRepository(c);
+  const { notes: selected } = await input(c, deleteNotesInput);
+  await db.deleteNotes(selected);
+  return c.body(null, 204);
 });
 
 matchRoutes.post(`${notes}/change-recording`, metadataBody, async (c) => {

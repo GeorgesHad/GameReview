@@ -61,3 +61,26 @@
   .lab-link { @apply text-[#c3f27d] underline underline-offset-4; }
   .lab-error { @apply text-sm text-[#ffb187]; }
 }
+
+@layer components {
+  .video-player { @apply min-w-0 bg-[#0c1c18]; }
+  .video-player:fullscreen, .video-expanded {
+    @apply h-dvh w-screen overflow-auto overscroll-contain rounded-none;
+  }
+  .video-expanded { @apply fixed inset-0 z-50; }
+  .video-stage {
+    @apply relative grid w-full place-items-center overflow-hidden rounded-lg bg-black;
+    max-height: min(65vh, 50rem);
+  }
+  .video-stage video { @apply pointer-events-none absolute inset-0 size-full object-contain; }
+  .video-stage p { @apply relative p-4 text-center text-sm text-[#b9c7bc]; }
+  .review-note { @apply w-full rounded-lg border border-emerald-100/20 p-3 text-left break-words hover:bg-emerald-100/10 focus-visible:outline-2 focus-visible:outline-[#c3f27d]; }
+  .review-note[aria-current="true"] { @apply border-[#c3f27d] bg-emerald-100/10; }
+  button[aria-pressed="true"] { @apply border-[#c3f27d] bg-emerald-100/15; }
+  .note-check { @apply flex min-h-11 cursor-pointer items-center gap-3 rounded-lg px-3 text-sm font-medium hover:bg-emerald-100/10; }
+  .note-check input { @apply size-5 shrink-0 accent-[#c3f27d] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c3f27d]; }
+  .note-card { @apply space-y-2 rounded-lg border border-emerald-100/15 p-3 break-words; }
+  .note-card[data-selected="true"] { @apply border-[#c3f27d]/70 bg-emerald-100/10; }
+  .note-toolbar { @apply space-y-3 rounded-xl border border-emerald-100/20 bg-[#0c1c18] p-3; }
+  .note-danger { @apply border-[#ffb187]/60 text-[#ffb187] hover:bg-[#ffb187]/10; }
+}

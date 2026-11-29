@@ -33,6 +33,10 @@ export class MatchRepository {
     return this.rpc<T>('app_match_analysis', { ...this.scope, p_action: action, p_data: data });
   }
 
+  deleteNotes(notes: string[]) {
+    return this.rpc<null>('app_delete_match_notes', { ...this.scope, p_notes: notes });
+  }
+
   changeNoteRecording<T>(recording: string, notes: string[]) {
     return this.rpc<T>('app_move_match_notes', { ...this.scope, p_recording: recording, p_notes: notes });
   }

@@ -81,10 +81,10 @@ export function CsvPanel({ path, recordings, imported }: {
   }
 
   return <details className="space-y-4 border-t border-white/15 pt-4">
-    <summary className="lab-link cursor-pointer font-semibold">Import analysis CSV</summary>
+    <summary className="lab-link cursor-pointer font-semibold">Import analysis</summary>
     <div className="flex flex-wrap gap-2">
       <button className="lab-button" onClick={() => void download('roster')}>Download roster CSV</button>
-      <button className="lab-button" onClick={() => void download('recordings')}>Download recording references</button>
+      <button className="lab-button" onClick={() => void download('recordings')}>Download video references</button>
       <button className="lab-button" onClick={() => void download('template')}>Download sample notes CSV</button>
     </div>
     <p className="text-sm text-[#b9c7bc]">Use up to 50 notes and 32 KiB per CSV, with up to 20 players per row or ALL.</p>
@@ -99,23 +99,23 @@ export function CsvPanel({ path, recordings, imported }: {
     {!batch && file && !busy && <button className="lab-button" onClick={() => void prepare(file)}>Retry preview</button>}
     {batch && <div className="space-y-3">
       {references.size > 0 && <fieldset className="space-y-2" disabled={busy || retryOnly}>
-        <legend className="font-semibold">Map CSV videos</legend>
+        <legend className="font-semibold">Assign notes to videos</legend>
         {[...references].map(([reference, { count, resolved }]) => {
           const chosen = batch.choices.get(reference) ?? resolved;
           return <label className="lab-label max-w-full break-all" key={reference}>
             <span className="whitespace-pre-wrap">{reference}</span> <span>({count} {count === 1 ? 'note' : 'notes'})</span>
             <select className="lab-input max-w-full" value={available.some((item) => item.id === chosen) ? chosen ?? '' : ''}
               onChange={(event) => select(reference, event.target.value)}>
-              <option value="" disabled>Choose recording</option>
+              <option value="" disabled>Select corresponding video</option>
               {available.map((item) => <option key={item.id} value={item.id}>{item.title} · {item.name} · {timestamp(item.durationMs)}</option>)}
             </select>
           </label>;
         })}
         {!available.length && <p>Upload a recording and wait for it to become available before importing.</p>}
-        {batch.dirty && <button className="lab-button" onClick={() => void validate()}>Validate mappings</button>}
+        {batch.dirty && <button className="lab-button" onClick={() => void validate()}>Confirm video selection</button>}
       </fieldset>}
-      {batch.dirty ? <p role="status">Validate the updated mappings to review the note ranges.</p> : <>
-        <p role="status">{batch.preview.valid ? `${batch.preview.rows.length} notes ready to append.` : 'Resolve the video references or correct the CSV errors below.'}</p>
+      {batch.dirty ? <p role="status">Confirm your video choices to check the note times.</p> : <>
+        <p role="status">{batch.preview.valid ? `${batch.preview.rows.length} notes ready to append.` : 'Select a video for each reference and check the rows below.'}</p>
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
             <thead><tr>{['Row', 'Recording', 'Range', 'Audience', 'Note', 'Validation'].map((column) => <th key={column} scope="col" className="p-2">{column}</th>)}</tr></thead>
@@ -123,7 +123,7 @@ export function CsvPanel({ path, recordings, imported }: {
               <td className="p-2">{row.row}</td>
               <td className="max-w-52 break-all p-2">{row.recordingTitle ?? row.reference}</td>
               <td className="p-2">{row.startMs === null ? '?' : timestamp(row.startMs)} – {row.endMs === null ? '?' : timestamp(row.endMs)}</td>
-              <td className="p-2">{row.audience === 'category' ? 'All category players' : row.players.map((item) => item.name).join(', ')}</td>
+              <td className="p-2">{row.audience === 'category' ? 'All players' : row.players.map((item) => item.name).join(', ')}</td>
               <td className="min-w-30 whitespace-pre-wrap break-words p-2">{row.text}</td>
               <td className={`p-2 ${row.errors.length ? 'lab-error' : ''}`}>{row.errors.join(' ') || 'Valid'}</td>
             </tr>)}</tbody>

@@ -5,6 +5,7 @@ import { applicationApi } from '../application/api';
 import { RecordingPanel } from './RecordingPanel';
 import { AnalysisPanel } from './AnalysisPanel';
 import { send } from './api';
+import { PlayerReview } from './PlayerReview';
 import { Capacity } from './Capacity';
 
 export function MatchWorkspace({ base, staff, matchId }: { base: string; staff: boolean; matchId: string | undefined }) {
@@ -43,7 +44,7 @@ function MatchList({ base, staff }: { base: string; staff: boolean }) {
     {!page ? !error && <p role="status">Loading matches…</p> : page.items.length ? <ul className="divide-y divide-white/15">
       {page.items.map((item) => <li key={item.id} className="flex flex-wrap items-baseline justify-between gap-2 py-3">
         <a className="lab-link break-words" href={`/app/matches/${item.id}`}>{item.opponent}</a>
-        <span>{item.date}{item.competition && ` · ${item.competition}`}{staff && ` · ${item.deleting ? 'Cleanup pending' : item.status}`}</span>
+        <span>{item.date}{item.result && ` · ${item.result}`}{item.competition && ` · ${item.competition}`}{staff && ` · ${item.deleting ? 'Cleanup pending' : item.status}`}</span>
       </li>)}
     </ul> : <p>{staff ? 'No matches in this category.' : 'No published matches in this category.'}</p>}
     {page?.next && <button className="lab-button" disabled={loadingMore} onClick={() => void next(page.next!)}>More matches</button>}
@@ -122,10 +123,10 @@ function MatchDetails({ path, staff }: { path: string; staff: boolean }) {
         </>}
       </>}
     </section>
-    {match && !match.deleting && <>
+    {match && !match.deleting && (staff ? <>
       <RecordingPanel path={path} match={match} staff={staff} refresh={refresh} />
       <AnalysisPanel path={path} match={match} staff={staff && match.status !== 'archived'} refresh={refresh} />
-    </>}
+    </> : <PlayerReview path={path} match={match} />)}
   </>;
 }
 
