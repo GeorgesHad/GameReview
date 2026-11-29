@@ -26,10 +26,13 @@ test('retries and resumes a direct original upload, plays a range, and deletes i
 
   await page.route(`${authOrigin}/**`, async (route) => {
     if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
-    if (route.request().url().includes('/auth/v1/token?')) return route.fulfill({ headers: cors, json: {
-      access_token: jwt, refresh_token: 'fixture-refresh', expires_in: 1800, token_type: 'bearer', user,
-    } });
+    if (route.request().url().endsWith('/auth/v1/user')) return route.fulfill({ headers: cors, json: user });
     return route.fulfill({ status: 404, headers: cors });
+  });
+
+  await page.route('**/api/v1/auth/password', async (route) => {
+    expect(route.request().postDataJSON()).toEqual({ username: 'owner', password: 'fixture-only' });
+    return route.fulfill({ json: { access_token: jwt, refresh_token: 'fixture-refresh' } });
   });
 
   await page.route(`**${videoPocPath}**`, async (route) => {
@@ -83,8 +86,8 @@ test('retries and resumes a direct original upload, plays a range, and deletes i
   });
 
   async function signIn() {
-    await expect(page.getByRole('heading', { name: 'DEV elevated coach sign-in' })).toBeVisible();
-    await page.getByLabel('Email').fill('owner@example.test');
+    await expect(page.getByRole('heading', { name: 'DEV admin sign-in' })).toBeVisible();
+    await page.getByLabel('Username').fill('owner');
     await page.getByLabel('Password').fill('fixture-only');
     await page.getByRole('button', { name: 'Sign in' }).click();
   }

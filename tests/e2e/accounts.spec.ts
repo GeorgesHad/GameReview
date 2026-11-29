@@ -2,15 +2,18 @@ import { expect, test } from '@playwright/test';
 
 const uid = '15d1490e-f758-4e1e-bcf2-c2d4fa63bf9d';
 const adminTeam = '8be46735-cf65-4baf-8610-a300114ecf48';
+const coachTeam = '72d1cb35-6df1-4ede-8746-829b9d0b8f5b';
+const candidateId = '82d1cb35-6df1-4ede-8746-829b9d0b8f5b';
 const playerTeam = 'a58701af-1f73-44fc-ace0-6d039a5860c3';
 const general = 'df370e04-e410-4999-86c0-e73c014bbbe2';
 const senior = 'f32ccddc-fb82-4ef4-9c00-24c60d3f066b';
 const user = { id: uid, email: 'member@example.test', aud: 'authenticated' };
-const account = { userId: uid, displayName: 'Test member', teams: [
-  { id: adminTeam, name: 'Green FC', role: 'elevated_coach', categories: [{ id: general, name: 'General' }, { id: senior, name: 'Senior' }] }, { id: playerTeam, name: 'Blue FC', role: 'player', categories: [{ id: general, name: 'General' }] },
+const account = { userId: uid, displayName: 'Test member', username: 'member', videoLabTeamId: adminTeam, teams: [
+  { id: adminTeam, name: 'Green FC', role: 'admin', categories: [{ id: general, name: 'General' }, { id: senior, name: 'Senior' }] }, { id: playerTeam, name: 'Blue FC', role: 'player', categories: [{ id: general, name: 'General' }] },
+  { id: coachTeam, name: 'Orange FC', role: 'coach', categories: [{ id: senior, name: 'Senior' }] },
 ] };
 const authOrigin = 'https://project-fixture.supabase.co';
-const cors = { 'Access-Control-Allow-Origin': 'http://127.0.0.1:4173', 'Access-Control-Allow-Methods': 'POST, PUT, OPTIONS',
+const cors = { 'Access-Control-Allow-Origin': 'http://127.0.0.1:4173', 'Access-Control-Allow-Methods': 'GET, POST, PUT, OPTIONS',
   'Access-Control-Allow-Headers': 'apikey, authorization, content-type, x-client-info, x-supabase-api-version' };
 const password = 'fixture-password';
 const accessToken = `${Buffer.from('{"alg":"HS256","typ":"JWT"}').toString('base64url')}.${Buffer.from(JSON.stringify({ sub: uid, exp: Math.floor(Date.now() / 1000) + 3600 })).toString('base64url')}.example`;
@@ -23,17 +26,19 @@ test('protects routes, persists team and session across reload, and signs out', 
   await page.route(`${authOrigin}/**`, async (route) => {
     const req = route.request();
     if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
-    if (req.url().includes('/auth/v1/token?')) {
-      if (req.postDataJSON()?.password !== password) return route.fulfill({ status: 400, headers: cors, json: { error_code: 'invalid_credentials', msg: 'Invalid login' } });
-      return route.fulfill({ headers: cors, json: { access_token: accessToken, refresh_token: 'fixture-refresh', expires_in: 3600, token_type: 'bearer', user } });
-    }
+    if (req.url().endsWith('/auth/v1/user') && req.method() === 'GET') return route.fulfill({ headers: cors, json: user });
     if (req.url().includes('/auth/v1/logout')) { signedOut++; return route.fulfill({ status: 204, headers: cors }); }
     if (req.url().endsWith('/auth/v1/user') && req.method() === 'PUT') {
-      expect(req.postDataJSON()).toMatchObject({ current_password: password, password: 'new-fixture-password' });
+      expect(req.postDataJSON()).toMatchObject({ current_password: password, password: 'simple' });
       passwordChanged = true;
       return route.fulfill({ headers: cors, json: user });
     }
     return route.fulfill({ status: 404, headers: cors });
+  });
+  await page.route('**/api/v1/auth/password', async (route) => {
+    expect(route.request().postDataJSON()?.username).toBe('member');
+    if (route.request().postDataJSON()?.password !== password) return route.fulfill({ status: 401, json: { error: { message: 'Sign-in failed.' } } });
+    return route.fulfill({ json: { access_token: accessToken, refresh_token: 'fixture-refresh' } });
   });
   await page.route('**/api/v1/me', async (route) => {
     expect(route.request().headers().authorization).toBe(`Bearer ${accessToken}`);
@@ -44,8 +49,29 @@ test('protects routes, persists team and session across reload, and signs out', 
     return route.fulfill({ json: { members: [], next: null } });
   });
 
+  let assigned = false;
+  await page.route(`**/api/v1/teams/${adminTeam}/members*`, async (route) => {
+    const url = new URL(route.request().url());
+    if (url.searchParams.get('q') === 'sam' && url.searchParams.get('role') === 'player' &&
+        url.searchParams.get('status') === 'active' && url.searchParams.get('category') === general) {
+      return route.fulfill({ json: { members: [{ id: candidateId, userId: candidateId, username: 'sam', displayName: 'Sam Player',
+        role: 'player', active: true, categoryIds: [general], canResetPassword: false }], next: null } });
+    }
+    return route.fulfill({ json: { members: [], next: null } });
+  });
+  await page.route(`**/api/v1/teams/${coachTeam}/categories/${senior}/members**`, async (route) => {
+    const pathname = new URL(route.request().url()).pathname;
+    if (pathname.endsWith('/available-players')) return route.fulfill({ json: { members: [{ id: candidateId, username: 'sam', displayName: 'Sam Player' }], next: null } });
+    if (pathname.endsWith('/existing-player')) {
+      expect(route.request().postDataJSON()).toEqual({ memberId: candidateId });
+      assigned = true;
+      return route.fulfill({ status: 204 });
+    }
+    return route.fulfill({ json: { members: [], next: null } });
+  });
+
   async function signIn(input: string) {
-    await page.getByLabel('Email').fill(user.email);
+    await page.getByLabel('Username').fill('MEMBER');
     await page.getByLabel('Password', { exact: true }).fill(input);
     await page.getByRole('button', { name: 'Sign in' }).click();
   }
@@ -62,15 +88,33 @@ test('protects routes, persists team and session across reload, and signs out', 
   await expect(page.getByRole('button', { name: 'Create account' })).toBeEnabled();
   await page.reload();
   await expect(page.getByLabel('Active category')).toHaveValue(senior);
+  await page.getByRole('link', { name: 'Team directory' }).click();
+  await page.getByLabel('Search directory').fill('sam');
+  await page.getByRole('combobox', { name: 'Role', exact: true }).selectOption('player');
+  await page.getByRole('combobox', { name: 'Category', exact: true }).selectOption(general);
+  await page.getByRole('combobox', { name: 'Status', exact: true }).selectOption('active');
+  await page.getByRole('button', { name: 'Apply filters' }).click();
+  await expect(page.getByRole('heading', { name: 'Sam Player' })).toBeVisible();
+  await page.getByLabel('Active team').selectOption(coachTeam);
+  await expect(page.getByRole('link', { name: 'Team directory' })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Categories', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Team directory' })).toHaveCount(0);
+  await page.getByRole('link', { name: 'Category roster' }).click();
+  await page.getByRole('button', { name: 'Add existing player' }).click();
+  await page.getByRole('button', { name: 'Add Sam Player' }).click();
+  await expect(page.getByRole('status')).toHaveText('Player added to the category.');
+  expect(assigned).toBe(true);
+  await expect(page.getByRole('button', { name: 'Link approved account' })).toHaveCount(0);
   await page.getByLabel('Active team').selectOption(playerTeam);
-  await expect(page.getByRole('alert')).toContainText('do not have access');
+  await expect(page.getByRole('heading', { name: 'Match review' })).toBeVisible();
+  await expect(page.getByRole('alert')).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'Category roster' })).toHaveCount(0);
   await page.reload();
   await expect(page.getByLabel('Active team')).toHaveValue(playerTeam);
   await page.getByRole('link', { name: 'Account', exact: true }).click();
   await page.getByLabel('Current password').fill(password);
-  await page.getByLabel('New password', { exact: true }).fill('new-fixture-password');
-  await page.getByLabel('Confirm new password').fill('new-fixture-password');
+  await page.getByLabel('New password', { exact: true }).fill('simple');
+  await page.getByLabel('Confirm new password').fill('simple');
   await page.getByRole('button', { name: 'Save password' }).click();
   await expect(page.getByRole('status')).toHaveText('Password changed.');
   expect(passwordChanged).toBe(true);

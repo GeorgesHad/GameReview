@@ -1,0 +1,83 @@
+import { readFile } from 'node:fs/promises';
+import { PGlite } from '@electric-sql/pglite';
+import { afterAll, beforeAll, expect, it } from 'vitest';
+
+const db = new PGlite();
+const id = (last: number) => `bc000000-1234-4000-8000-${String(last).padStart(12, '0')}`;
+const [admin, coach, first, second, outside, newcomer, club, otherClub, adult, junior, outsideCategory, adminMember, coachMember, firstMember, secondMember, outsideMember] =
+  [id(1), id(2), id(3), id(4), id(5), id(6), id(7), id(8), id(9), id(10), id(11), id(12), id(13), id(14), id(15), id(16)] as const;
+const hash = 'existing-auth-hash';
+
+async function migration(file: string) {
+  await db.exec(await readFile(new URL(`../../supabase/migrations/${file}`, import.meta.url), 'utf8'));
+}
+async function scalar<T>(statement: string, ...args: unknown[]) {
+  return (await db.query<{ value: T }>(statement, args)).rows[0]?.value;
+}
+
+beforeAll(async () => {
+  await db.exec('create schema auth; create table auth.users (id uuid primary key, email text, encrypted_password text); create role anon; create role authenticated; create role service_role bypassrls;');
+  for (const file of ['20261127000000_identity_and_teams.sql', '20261129000000_core_records.sql', '20261129010000_team_administration.sql',
+    '20261129020000_categories_and_roles.sql', '20261129030000_category_administration.sql']) await migration(file);
+  await db.query(`insert into auth.users values ($1,'OWNER@example.test',$6),($2,'staff@example.test',$6),
+    ($3,'sam@example.test',$6),($4,'SAM@other.test',$6),($5,'elsewhere@example.test',$6)`,
+    [admin, coach, first, second, outside, hash]);
+  await db.query("insert into profiles(user_id,display_name) values ($1,'Owner'),($2,'Coach A'),($3,'Sam Alpha'),($4,'Mary Beta'),($5,'Sam Elsewhere')", [admin, coach, first, second, outside]);
+  await db.query("insert into teams(id,name) values ($1,'Club A'),($2,'Club B')", [club, otherClub]);
+  await db.query(`insert into team_memberships(id,team_id,user_id,role,active) values
+    ($1,$6,$8,'elevated_coach',true),($2,$6,$9,'coach',true),($3,$6,$10,'player',true),($4,$6,$11,'player',false),($5,$7,$12,'player',true)`,
+    [adminMember, coachMember, firstMember, secondMember, outsideMember, club, otherClub, admin, coach, first, second, outside]);
+  await db.query("insert into categories(id,team_id,name) values ($1,$4,'Senior'),($2,$4,'Junior'),($3,$5,'Outside')", [adult, junior, outsideCategory, club, otherClub]);
+  await db.query(`insert into category_memberships(team_id,category_id,membership_id,active)
+    values ($1,$2,$4,true),($1,$2,$5,false),($1,$3,$5,true),($1,$3,$6,true)`, [club, adult, junior, coachMember, firstMember, secondMember]);
+  await migration('20261129050000_usernames_and_team_search.sql');
+  await db.query("insert into auth.users values ($1,'user-new-name@login.gamereview.invalid',$2)", [newcomer, hash]);
+}, 25_000);
+
+afterAll(() => db.close());
+
+it('assigns deterministic collision-safe usernames without changing Auth credentials or membership IDs', async () => {
+  expect(await scalar("select app_login_identity(' OwNeR ') as value")).toEqual({ userId: admin, email: 'OWNER@example.test' });
+  expect(await scalar("select app_login_identity('SAM') as value")).toEqual({ userId: first, email: 'sam@example.test' });
+  const fallback = `legacy-${second.replaceAll('-', '')}`;
+  expect(await scalar('select app_login_identity($1) as value', fallback)).toEqual({ userId: second, email: 'SAM@other.test' });
+  expect(await scalar('select encrypted_password as value from auth.users where id = $1', admin)).toBe(hash);
+  expect(await scalar('select role as value from team_memberships where id = $1', adminMember)).toBe('admin');
+  expect(await scalar('select app_category_access($1,$2,$3) as value', admin, club, junior)).toBe(true);
+  await db.exec('set role authenticated');
+  try {
+    await expect(db.query("select app_login_identity('owner')")).rejects.toMatchObject({ code: '42501' });
+    await expect(db.query('select * from account_usernames')).rejects.toMatchObject({ code: '42501' });
+  } finally { await db.exec('reset role'); }
+});
+
+it('searches name or username and applies directory filters only for admins of the parent club', async () => {
+  const directory = (actor: string, term: string, role: string | null, category: string | null, active: boolean | null) =>
+    scalar<{ id: string }[]>('select app_team_directory($1,$2,$3,$4,$5,$6,null) as value', actor, club, term, role, category, active);
+  expect(await directory(admin, 'SAM', 'player', junior, true)).toMatchObject([{ id: firstMember, username: 'sam', categoryIds: [junior] }]);
+  expect(await directory(admin, 'beta', 'player', junior, false)).toMatchObject([{ id: secondMember, active: false }]);
+  expect(await directory(admin, 'beta', 'coach', junior, false)).toEqual([]);
+  await expect(directory(coach, '', null, null, null)).rejects.toMatchObject({ message: 'ROSTER_SCOPE_REQUIRED' });
+  await expect(directory(admin, '', null, outsideCategory, null)).rejects.toMatchObject({ message: 'CATEGORY_NOT_FOUND' });
+});
+
+it('lets coaches discover and reactivate only eligible team players, without expanding reset authority', async () => {
+  const available = (category: string) => scalar<unknown[]>('select app_available_players($1,$2,$3,$4,null) as value', coach, club, category, 'sa');
+  const assign = (category: string, member: string) => db.query('select app_assign_existing_player($1,$2,$3,$4)', [coach, club, category, member]);
+  expect(await available(adult)).toEqual([{ id: firstMember, username: 'sam', displayName: 'Sam Alpha' }]);
+  await expect(available(junior)).rejects.toMatchObject({ message: 'ROSTER_SCOPE_REQUIRED' });
+  await expect(assign(adult, outsideMember)).rejects.toMatchObject({ message: 'MEMBER_NOT_FOUND' });
+  await expect(assign(junior, firstMember)).rejects.toMatchObject({ message: 'ROSTER_SCOPE_REQUIRED' });
+  await assign(adult, firstMember);
+  expect(await available(adult)).toEqual([]);
+  expect((await db.query('select active from category_memberships where membership_id = $1 order by category_id', [firstMember])).rows).toEqual([{ active: true }, { active: true }]);
+  await expect(db.query('select app_begin_password_reset($1,$2,$3,$4)', [coach, club, adult, firstMember])).rejects.toMatchObject({ message: 'PASSWORD_RESET_RESTRICTED' });
+});
+
+it('claims a normalized username globally during provisioning and keeps the existing owner identity', async () => {
+  await expect(db.query("select app_check_account_creation($1,$2,$3,'player',' OwNeR ')", [admin, club, adult])).rejects.toMatchObject({ message: 'USERNAME_TAKEN' });
+  await expect(db.query("select app_create_roster_account($1,$2,$3,$4,'New player','player','OwNeR')", [admin, club, adult, newcomer])).rejects.toMatchObject({ message: 'USERNAME_TAKEN' });
+  expect(await scalar('select count(*)::int as value from team_memberships where user_id = $1', newcomer)).toBe(0);
+  expect(await scalar("select app_create_roster_account($1,$2,$3,$4,'New player','player',' New-Name ') as value", admin, club, adult, newcomer)).toBeTypeOf('string');
+  expect(await scalar("select app_login_identity('NEW-NAME') as value")).toMatchObject({ userId: newcomer });
+});

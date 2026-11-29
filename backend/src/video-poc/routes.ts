@@ -6,7 +6,7 @@ import { videoConfig } from './config';
 import { VideoError } from './error';
 import { R2VideoStore } from './r2';
 import { VideoService } from './service';
-import { requireDevElevatedCoach } from './supabase';
+import { requireDevAdmin } from './supabase';
 
 export const videoRoutes = new Hono<AppEnv>();
 
@@ -14,7 +14,7 @@ videoRoutes.use('*', async (context, next) => {
   const config = context.env.APP_ENV === 'dev' ? videoConfig(context.env) : null;
   if (!config) return context.notFound();
 
-  const db = await requireDevElevatedCoach(config, context.req.header('Authorization'));
+  const db = await requireDevAdmin(config, context.req.header('Authorization'));
   context.set('videoService', new VideoService(db, new R2VideoStore(config, context.get('requestId')), config.limit));
   await next();
 });

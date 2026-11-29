@@ -3,6 +3,7 @@ import type { FormEvent } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import type { Recording, VideoLibrary } from '../../../shared/contracts/video-poc';
 import { authClient, videoApi } from './api';
+import { signInWithUsername } from '../application/username-login';
 import { uploadFile } from './upload';
 import { VideoPlayer } from './VideoPlayer';
 
@@ -29,10 +30,9 @@ export default function VideoLab() {
     setSigningIn(true);
     setError('');
     try {
-      const result = await authClient.auth.signInWithPassword({ email: String(details.get('email')).trim(), password: String(details.get('password')) });
-      if (result.error) setError('DEV sign-in failed. Check the email, password and account confirmation.');
-    } catch {
-      setError('Could not reach DEV sign-in. Check your connection and try again.');
+      await signInWithUsername(authClient, String(details.get('username')), String(details.get('password')));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'DEV sign-in is unavailable.');
     } finally {
       form.reset();
       setSigningIn(false);
@@ -47,8 +47,8 @@ export default function VideoLab() {
       </header>
       {session ? <Workspace key={session.user.id} /> : (
         <form className="lab-panel max-w-md space-y-4" onSubmit={(event) => void signIn(event)}>
-          <h2 className="text-xl font-semibold">DEV elevated coach sign-in</h2>
-          <label className="lab-label">Email<input className="lab-input" type="email" name="email" autoComplete="username" required /></label>
+          <h2 className="text-xl font-semibold">DEV admin sign-in</h2>
+          <label className="lab-label">Username<input className="lab-input" name="username" autoComplete="username" autoCapitalize="none" spellCheck={false} required /></label>
           <label className="lab-label">Password<input className="lab-input" type="password" name="password" autoComplete="current-password" required /></label>
           <button className="lab-button lab-primary" disabled={signingIn}>{signingIn ? 'Signing in…' : 'Sign in'}</button>
           {error && <p role="alert" className="lab-error">{error}</p>}
@@ -137,6 +137,8 @@ function Workspace() {
       setNotice('Recording deleted and storage released.');
     });
   }
+
+  if (!library) return error ? <p role="alert" className="lab-error">{error}</p> : <p role="status">Checking video lab access…</p>;
 
   return (
     <>

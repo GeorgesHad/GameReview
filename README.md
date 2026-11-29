@@ -42,28 +42,34 @@ The shell and liveness endpoint need a private GitHub repository and a Cloudflar
 
 Use Cloudflare **Worker → Logs** to inspect request IDs, safe route labels, status and timing, and compare the deployed version and Git SHA with the health response. For a Worker rollback use **Worker → Deployments** and select a known good version. Check database compatibility before rolling back. Worker rollback leaves database migrations and data in place.
 
-## Apply the Phase 3.1 category migration
+## Deploy Phase 3.2 on DEV
 
-1. After review and merge into `develop`, run **Actions → Apply Supabase migrations** on `develop` with **Apply** unchecked. Review the plan, then run it with **Apply** checked. Verify `20261129020000` (categories and role migration), `20261129030000` (category permissions and roster RPCs), and `20261129040000` (DEV lab permission guard) in both history columns. Previously applied migrations stay in place. Existing admins become elevated coaches, existing players and matches move to their team's **General** category, and note references retain their UUIDs. Old player codes and shirt numbers are removed.
-2. Coordinate the DEV deploy with the migration. The old Worker expects the old roster schema and role names, so wait for both operations before testing. For PROD later, apply the two shared migrations in the separate PROD project. The DEV lab migration only runs on `develop`. A Worker rollback alone cannot undo the schema cutover. The existing Supabase variables and the private `gamereview` R2 setup can be reused.
-3. Open `/app` as an elevated coach. Use **Categories** to create or rename categories, **Category roster** to create accounts and remove category access, and **Team directory** to assign people across categories or manage their team role. Assign intended categories before demoting an elevated coach. Regular coaches can create players only in categories they coach. Individuals can change their own profile name or password under **Account**.
-4. Within a parent club, assign an existing active member using their Auth user UUID, or use **Assign category** in the elevated directory. For a user who does not yet belong to that club, the owner confirms the intended team and that the user controls their password. In **Supabase → SQL Editor**, authorize the UUID pair. An authorized coach can then link that identity in the target category. The approval expires in seven days and is consumed on successful linking.
+1. The `develop` push runs the existing DEV Worker deployment. Run **Actions → Apply Supabase migrations** on `develop` first with **Apply** unchecked, then with **Apply** checked. Verify `20261129050000` (usernames, admin role, directory and player assignment) and `20261129060000` (DEV video guard) in both history columns. Apply any pending earlier migration first. Coordinate the deploy and migration since the old Worker expects the old role and login contract. A Worker rollback alone cannot reverse this schema cutover.
+2. In **DEV Supabase → Authentication → Sign In / Providers → Email**, leave the email provider enabled for the internal password exchange. Set **Minimum password length** to `6` and **Password requirements** to no required characters. Keep public signup and anonymous sign-ins disabled. New accounts are confirmed through the Auth Admin API and no user needs to confirm an email or set up SMTP. Supabase still enforces its 72-byte password boundary. In **Authentication → Rate Limits**, enable **IP Address Forwarding** when the Worker uses a modern `sb_secret_` key, so Supabase can rate-limit brokered sign-ins by the Cloudflare client IP. Legacy keys continue to use Supabase's server-IP rate limits. The existing Worker variables, secrets and private `gamereview` bucket can be reused.
+3. Existing accounts keep their Supabase Auth UUID, password and memberships. The migration derives the username from the lowercase part before `@`, replaces unsupported characters with hyphens, trims leading and trailing hyphens or underscores, and limits the result to 48 characters. The lowest UUID gets a valid colliding name. Other collisions and invalid names receive `legacy-` followed by the UUID without dashes. Look up the **actual** username for the owner or another legacy user using their UUID from **Authentication → Users** and the SQL Editor. Share usernames privately with their owners. No password reset is needed.
 
    ```sql
-   insert into public.team_link_approvals (team_id, user_id)
-   values ('<team-uuid>'::uuid, '<auth-user-uuid>'::uuid)
-   on conflict (team_id, user_id) do update set expires_at = now() + interval '7 days';
+   select username from public.account_usernames
+   where user_id = '<auth-user-uuid>'::uuid;
    ```
 
-A coach can reset only an active, locally provisioned player whose active categories are all within their coaching scope and who has never belonged to another parent team. Linked accounts use their own password change or owner recovery. An uncertain reset holds the roster lease. Wait two minutes before retrying or have the owner verify the Auth outcome before clearing `password_reset_lease` and `password_reset_until` together. Existing DEV sign-in remains email/password with public and anonymous signup disabled. For PROD later, retain the separate project, Worker bindings and public build variables `PROD_SUPABASE_URL` and `PROD_SUPABASE_PUBLISHABLE_KEY`.
+4. Sign in to `/app` as the migrated owner with that username and the existing password. Existing elevated coaches are now **Admins** with the same team-local permissions. In **Team directory**, verify name and username search and role, category, and status filters. In **Category roster → Add existing player**, search and assign an active player from the same club. If the prior assignment is inactive, it is reactivated. Check that a coach cannot see the directory, manage coaches, or assign players outside their scope. A player sees only their authorized categories and no roster actions. Create a test account using a unique username and a six-character password without character-class rules, then verify sign-in, password change and an eligible reset. Retest `/video-poc` as the configured team's admin.
 
-**Live DEV smoke check:** Confirm migrated data in General, create two categories and a regular coach, and test one-category and multi-category access. Assign a player to both, remove one assignment, and confirm access survives only in the other. Try a forged team/category URL, a self role change, and a reset outside the coach's scope. Elevate and demote a second coach and verify at least one elevated coach remains. Sign into `/video-poc` as an elevated coach of the configured team and verify upload, playback, and cleanup with the small sample file. Regular coaches should receive `403` when using that API.
+For a user from another club, the existing owner-approved linking procedure remains separate. The owner verifies the intended identity and their control of the password, then approves the team/user UUID pair. An admin can use **Link approved account** in the target category. The approval expires in seven days and is consumed on linking. Same-club player assignment does not use this workflow.
+
+```sql
+insert into public.team_link_approvals (team_id, user_id)
+values ('<team-uuid>'::uuid, '<auth-user-uuid>'::uuid)
+on conflict (team_id, user_id) do update set expires_at = now() + interval '7 days';
+```
+
+For PROD later, use its separate project and apply `20261129050000`. The DEV lab migration applies only on `develop`. Keep the separate Supabase Worker bindings and `PROD_SUPABASE_URL` / `PROD_SUPABASE_PUBLISHABLE_KEY` build variables.
 
 ## Enable the DEV video lab
 
 The Phase 1 DEV Worker and deployment smoke test have passed. The following setup applies to `football-match-review-dev` only. Production continues to serve the foundation shell.
 
-1. In the **DEV Supabase project**, follow the [Supabase setup](#supabase-projects-and-initial-owner) for password sign-in and `SUPABASE_DEV_DB_URL`. After merging Phase 2, run **Actions → Apply Supabase migrations** on `develop`, first to plan and then with **Apply** checked. Verify versions `20261127000000` and `20261128000000` in both columns of the run output. The workflow includes the video migration only on `develop`. Create or confirm the DEV user and provision their active `elevated_coach` membership using the setup SQL. Keep the team UUID.
+1. In the **DEV Supabase project**, follow the [Supabase setup](#supabase-projects-and-initial-owner) for password sign-in and `SUPABASE_DEV_DB_URL`. After merging Phase 2, run **Actions → Apply Supabase migrations** on `develop`, first to plan and then with **Apply** checked. Verify versions `20261127000000` and `20261128000000` in both columns of the run output. The workflow includes the video migration only on `develop`. Create or confirm the DEV user and provision their active `admin` membership using the setup SQL. Keep the team UUID.
 2. In Cloudflare **R2 Object Storage**, create or select a dedicated DEV test bucket with Standard storage. Leave **Public Development URL** and **Custom Domains** disabled. Set the exact DEV origin and enable the multipart lifecycle fallback as shown in [Private R2 buckets](#private-r2-buckets). Under **Manage API Tokens**, create an R2 **Object Read & Write** token with **Apply to specific buckets only** and select only the DEV bucket. Save the displayed access key ID and secret access key securely. The Cloudflare deployment token cannot substitute for those credentials.
 3. Open **Workers & Pages → football-match-review-dev → Settings → Variables and Secrets**. Add the following values. DEV Wrangler deploys preserve dashboard variables. The Worker uses the standard S3 endpoint for the selected account, so it needs no native R2 binding.
 
@@ -84,7 +90,7 @@ The Phase 1 DEV Worker and deployment smoke test have passed. The following setu
 
 ### Verify the live upload and playback path
 
-1. Start signed out. `GET /api/v1/video-poc/recordings` on a configured DEV Worker should return `401`. Sign in on `/video-poc` with the confirmed DEV elevated coach. Regular coaches and players receive `403` from the Worker.
+1. Start signed out. `GET /api/v1/video-poc/recordings` on a configured DEV Worker should return `401`. Sign in on `/video-poc` with the confirmed DEV admin using their username. Regular coaches and players receive `403` from the Worker.
 2. Upload a short, non-sensitive fast-start MP4 with H.264 8-bit 4:2:0 video and AAC audio or none. The checked-in synthetic clip at `tests/fixtures/video-poc.mp4` is suitable for the first smoke check. For a multi-part smoke check under the default cap, use a compatible clip larger than 32 MiB. In browser DevTools **Network**, verify that `PUT` part requests reach the private R2 S3 host, that `ETag` is exposed, and that Worker requests contain only metadata. Compare the lab file size with the original size. The SHA-256 shown is the browser-computed source digest, which is used to verify the reselected file. An R2 multipart ETag does not verify a whole-file SHA-256.
 3. Pause or interrupt a larger upload and reload the lab. Sign in again, use **Reselect file** on the incomplete row, and select the same file. Confirm R2 receives only unfinished or invalid-size parts. Sessions expire after 24 hours. Delete expired sessions to release their reservation. A failed or ambiguous start/completion can show a three-minute operation window before retry or deletion is available.
 4. Confirm the recording list makes no video request. Open the player, then seek to a late timestamp and play a short start/end range. Verify native position and pause behavior. On a longer clip, check R2 requests for `Range` and `206 Partial Content` with `Content-Range`. Browsers may prefetch metadata, keyframes and extra bytes. Use a longer clip to test a seek away from the already buffered interval. Test on real target devices, including mobile Safari/Chrome, and verify **Renew playback URL** resumes at the previous position when a URL expires.
@@ -112,7 +118,7 @@ To retire the lab, delete test recordings and incomplete uploads, then remove th
 2. In **Authentication → Sign In / Providers**, enable the email/password provider and disable new-user signup and anonymous sign-ins. In **Authentication → URL Configuration**, set **Site URL** to the corresponding `workers.dev` origin. Add only exact redirect URLs if a later flow needs them. The operator creates confirmed users through the trusted dashboard or server Admin API. This avoids needing custom SMTP for initial provisioning.
 3. In each project choose **Connect → Session pooler**. Copy the PostgreSQL connection string, substitute its own database password with reserved URI characters percent-encoded, and require TLS with `sslmode=verify-full`. Keep the entire connection string in GitHub Actions repository secrets as `SUPABASE_DEV_DB_URL` or `SUPABASE_PROD_DB_URL`. Use port 5432 in the session pooler connection supplied by the dashboard. The runtime Worker does not use the migration URL.
 4. In GitHub **Actions → Apply Supabase migrations**, choose `develop` for DEV or `main` for PROD when provisioning it later. Run the plan with **Apply** unchecked, then run with **Apply** checked after reviewing it. Apply and verify DEV first. The workflow uses the Supabase CLI to maintain migration history and prints the applied versions. The first migration should list `20261127000000` locally and remotely. Keep production migrations compatible with the currently deployed code and run them from reviewed commits.
-5. In the target project's **Authentication → Users**, add the initial email/password user with confirmation enabled through the operator flow. Copy the resulting user UUID. In **SQL Editor**, run `select gen_random_uuid();` to obtain a stable team UUID, then substitute those UUIDs and appropriate display names in the following transaction. DEV may use a team from `supabase/fixtures/dev_teams.sql` after running that optional fixture through SQL Editor.
+5. In the target project's **Authentication → Users**, add the initial password user through the operator flow, mark it confirmed, and copy the resulting UUID. For a new bootstrap use `user-<username>@login.gamereview.invalid` as its internal identifier. If the user was migrated, keep the original Auth address and existing username. In **SQL Editor**, run `select gen_random_uuid();` to obtain a stable team UUID, then substitute those UUIDs and appropriate display names in the following transaction. DEV may use a team from `supabase/fixtures/dev_teams.sql` after running that optional fixture through SQL Editor.
 
    ```sql
    begin;
@@ -124,8 +130,12 @@ To retire the lab, delete test recordings and incomplete uploads, then remove th
    values ('<team-uuid>'::uuid, '<team-name>')
    on conflict (id) do nothing;
 
+   insert into public.account_usernames (user_id, username)
+   values ('<auth-user-uuid>'::uuid, '<lowercase-username>')
+   on conflict (user_id) do nothing;
+
    insert into public.team_memberships (team_id, user_id, role)
-   values ('<team-uuid>'::uuid, '<auth-user-uuid>'::uuid, 'elevated_coach')
+   values ('<team-uuid>'::uuid, '<auth-user-uuid>'::uuid, 'admin')
    on conflict (team_id, user_id) do nothing;
    insert into public.categories (team_id, name)
    values ('<team-uuid>'::uuid, 'General')
@@ -136,7 +146,7 @@ To retire the lab, delete test recordings and incomplete uploads, then remove th
    where team_id = '<team-uuid>'::uuid and user_id = '<auth-user-uuid>'::uuid;
    ```
 
-   Verify the selected membership is active and `elevated_coach`. Use a new UUID for a new team and escape SQL text values by doubling any single quotes. Keep initial passwords in a secure credential manager and use a private channel to share login details.
+   Verify the selected membership is active and `admin`. Use a new UUID for a new team and escape SQL text values by doubling any single quotes. Keep initial passwords in a secure credential manager and use a private channel to share login details.
 
 ### Private R2 buckets
 
@@ -173,6 +183,6 @@ Use the Supabase project's **Settings → API Keys** for the publishable and ser
 
 Keep original uploaded MP4 bytes separately under owner control. Before a production migration, run the [Supabase logical backup procedure](https://supabase.com/docs/guides/platform/migrating-within-supabase/backup-restore) using a trusted cloud runner with the matching project connection. Keep schema, roles, data, migration history and any required Auth records in an owner-controlled encrypted location. Keep provider settings and key rotation instructions separately, and check Auth recovery on a disposable environment before relying on backups. A database or Worker rollback cannot recover deleted R2 bytes on its own.
 
-The owner confirmed the Phase 2 live DEV video workflow. Phase 3.1 category migration and live permission checks are pending. Use the [roadmap](PROGRESS.md) for those acceptance gates. The sample CSV at `tests/fixtures/sample-notes.csv` is for later import testing.
+The owner confirmed the Phase 2 live DEV video workflow. The owner confirmed Phase 3.1 live DEV testing. Phase 3.2 migrations and live username and permission checks are pending. Use the [roadmap](PROGRESS.md) for those acceptance gates. The sample CSV at `tests/fixtures/sample-notes.csv` is for later import testing.
 
 test

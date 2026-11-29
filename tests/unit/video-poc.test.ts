@@ -151,7 +151,7 @@ describe('DEV video authorization', () => {
     const membership = fetch.mock.calls[2]?.[0] as URL;
     expect(membership.searchParams.get('team_id')).toBe(`eq.${team}`);
     expect(membership.searchParams.get('user_id')).toBe(`eq.${owner}`);
-    expect(membership.searchParams.get('role')).toBe('eq.elevated_coach');
+    expect(membership.searchParams.get('role')).toBe('eq.admin');
     expect(membership.searchParams.get('teams.active')).toBe('eq.true');
   });
 

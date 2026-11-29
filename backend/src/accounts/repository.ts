@@ -1,20 +1,21 @@
 import { entityId } from '../../../shared/contracts/accounts';
-import type { Account, Member, MemberUpdate } from '../../../shared/contracts/accounts';
+import type { AccountIdentity, Member, MemberUpdate, PlayerOption, Role } from '../../../shared/contracts/accounts';
 import { ApiError } from '../error';
 import { serverHeaders, supabaseFetch } from './supabase';
 import type { AuthConfig } from './supabase';
 
 const databaseErrors = {
+  USERNAME_TAKEN: [409, 'That username is already taken. Choose another one.'],
   ROSTER_SCOPE_REQUIRED: [403, 'You do not have coaching access to this roster.'],
-  COACH_MANAGEMENT_REQUIRED: [403, 'An elevated coach of this team is required for this change.'],
+  COACH_MANAGEMENT_REQUIRED: [403, 'An admin of this team is required for this change.'],
   SELF_MANAGEMENT_FORBIDDEN: [403, 'Ask another authorized coach to update your membership.'],
   LINK_APPROVAL_REQUIRED: [403, 'Ask the owner to approve linking this user to the team.'],
   PASSWORD_RESET_RESTRICTED: [403, 'This account requires its own password change or owner recovery.'],
   MEMBER_NOT_FOUND: [404, 'This membership was not found in the selected roster.'],
   CATEGORY_NOT_FOUND: [404, 'This category was not found in the selected team.'],
   CATEGORY_NAME_TAKEN: [409, 'A category already uses this name in the team.'],
-  MEMBERSHIP_UNAVAILABLE: [409, 'This account already has a membership. An elevated coach can reactivate it if needed.'],
-  LAST_ELEVATED_COACH: [409, 'Keep at least one active elevated coach on the team.'],
+  MEMBERSHIP_UNAVAILABLE: [409, 'This account already has a membership. An admin can reactivate it if needed.'],
+  LAST_ADMIN: [409, 'Keep at least one active admin on the team.'],
   COACH_TRANSITION_REQUIRED: [409, 'Change the role to regular coach before elevating or changing to player.'],
   PASSWORD_RESET_PENDING: [409, 'A password reset is still in progress. Try again in two minutes.'],
 } as const;
@@ -22,7 +23,7 @@ const databaseErrors = {
 export class AccountsRepository {
   constructor(private readonly config: AuthConfig, private readonly actor: string) {}
 
-  me() { return this.rpc<Account>('app_me'); }
+  me() { return this.rpc<AccountIdentity>('app_me'); }
 
   updateProfile(displayName: string) {
     return this.rpc('app_update_profile', { p_name: displayName });
@@ -36,8 +37,28 @@ export class AccountsRepository {
     return this.rpc<string>('app_save_category', { p_team: team, p_category: category, p_name: name });
   }
 
-  checkProvisioning(team: string, category: string, role: 'player' | 'coach') {
-    return this.rpc('app_check_provisioning', { p_team: team, p_category: category, p_role: role });
+  directory(team: string, query: { q?: string | undefined; role?: Role | undefined; category?: string | undefined; status?: 'active' | 'inactive' | undefined; after?: string | undefined }) {
+    return this.rpc<Member[]>('app_team_directory', {
+      p_team: team, p_search: query.q ?? '', p_role: query.role ?? null, p_category: query.category ?? null,
+      p_active: query.status === undefined ? null : query.status === 'active', p_after: query.after ?? null,
+    });
+  }
+
+  availablePlayers(team: string, category: string, query: { q?: string | undefined; after?: string | undefined }) {
+    return this.rpc<PlayerOption[]>('app_available_players', { p_team: team, p_category: category, p_search: query.q ?? '', p_after: query.after ?? null });
+  }
+
+  assignPlayer(team: string, category: string, memberId: string) {
+    return this.rpc('app_assign_existing_player', { p_team: team, p_category: category, p_member: memberId });
+  }
+
+  checkProvisioning(team: string, category: string, role: 'player' | 'coach', username: string) {
+    return this.rpc('app_check_account_creation', { p_team: team, p_category: category, p_role: role, p_username: username });
+  }
+
+  createRosterAccount(team: string, category: string, userId: string, displayName: string, role: 'player' | 'coach', username: string) {
+    return this.rpc<string>('app_create_roster_account', { p_team: team, p_category: category, p_user: userId,
+      p_name: displayName, p_role: role, p_username: username });
   }
 
   addMember(team: string, category: string, userId: string, displayName: string, role: 'player' | 'coach', link: boolean) {
@@ -70,7 +91,7 @@ export class AccountsRepository {
     if (!response.ok) {
       const code = data?.error_code ?? data?.code;
       if (response.status === 409 || code === 'email_exists' || code === 'user_already_exists') {
-        throw new ApiError(409, 'ACCOUNT_EXISTS', 'This email already has an account. Ask the owner to approve linking it.');
+        throw new ApiError(409, 'USERNAME_TAKEN', 'That username is already taken. Choose another one.');
       }
       if (code === 'weak_password') throw new ApiError(422, 'PASSWORD_REJECTED', 'Choose a password that meets the project password policy.');
       if (response.status === 429) throw new ApiError(429, 'AUTH_RATE_LIMIT', 'Too many account requests. Try again later.');
