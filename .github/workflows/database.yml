@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   migrate:
-    if: github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/develop'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     concurrency:
@@ -30,18 +30,17 @@ jobs:
         with:
           version: 3.4.0
       - name: Include DEV-only migrations
-        if: github.ref == 'refs/heads/develop'
         run: cp supabase/dev-only/migrations/*.sql supabase/migrations/
       - name: Preview migrations for the selected branch
         env:
-          DATABASE_URL: ${{ secrets[format('SUPABASE_{0}_DB_URL', github.ref_name == 'develop' && 'DEV' || 'PROD')] }}
+          DATABASE_URL: ${{ secrets.SUPABASE_DEV_DB_URL }}
         run: |
           : "${DATABASE_URL:?Missing Supabase session-pooler connection string}"
           supabase db push --remote="$DATABASE_URL" --skip-vault --dry-run
       - name: Apply and verify migration history
         if: inputs.apply
         env:
-          DATABASE_URL: ${{ secrets[format('SUPABASE_{0}_DB_URL', github.ref_name == 'develop' && 'DEV' || 'PROD')] }}
+          DATABASE_URL: ${{ secrets.SUPABASE_DEV_DB_URL }}
         run: |
           supabase db push --remote="$DATABASE_URL" --skip-vault --yes
           supabase migration list --remote="$DATABASE_URL"

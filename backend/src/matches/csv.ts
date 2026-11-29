@@ -4,6 +4,8 @@ import { maxCsvBytes, maxImportRecipients, maxImportRows, parseTimestamp } from 
 import type { RecordingMapping } from '../../../shared/contracts/matches';
 import { ApiError } from '../error';
 
+const encoder = new TextEncoder();
+
 export const noteColumns = ['Video', 'Start', 'End', 'Players', 'Note'] as const;
 
 export function exportCsv(fields: readonly string[], data: (string | number)[][]) {
@@ -11,7 +13,7 @@ export function exportCsv(fields: readonly string[], data: (string | number)[][]
 }
 
 export function parseNotesCsv(csv: string, mappings: RecordingMapping[] = []) {
-  if (new TextEncoder().encode(csv).length > maxCsvBytes) {
+  if (csv.length > maxCsvBytes || (csv.length > Math.floor(maxCsvBytes / 3) && encoder.encode(csv).length > maxCsvBytes)) {
     throw new ApiError(413, 'CSV_TOO_LARGE', 'Choose a UTF-8 CSV no larger than 32 KiB.');
   }
   if (csv.includes('\0')) throw new ApiError(422, 'INVALID_CSV', 'The CSV contains a null character.');
@@ -27,6 +29,8 @@ export function parseNotesCsv(csv: string, mappings: RecordingMapping[] = []) {
     throw new ApiError(422, 'CSV_ROW_LIMIT', 'Each import must contain 1–50 note rows.');
   }
   const columns = noteColumns.map((name) => names.indexOf(name));
+  const quoteErrors = new Set(parsed.errors.map((error) => error.row));
+  const globalQuoteError = parsed.errors.some(({ row }) => row === undefined || row === 0 || row > rows.length);
   const records = rows.map((cells, index) => {
     const read = (column: number) => cells[columns[column]!] ?? '';
     const reference = read(0).trim();
@@ -34,24 +38,20 @@ export function parseNotesCsv(csv: string, mappings: RecordingMapping[] = []) {
     const recipients = audience === 'category' ? [] : read(3).split(';').map((id) => id.trim().toLowerCase());
     const errors: string[] = [];
     if (cells.length !== noteColumns.length) errors.push('Expected five CSV fields.');
-    if (parsed.errors.some((error) => error.row === index + 1)) errors.push('This CSV row contains invalid quoting.');
+    if (quoteErrors.has(index + 1)) errors.push('This CSV row contains invalid quoting.');
     if (recipients.length > maxImportRecipients || recipients.some((id) => !entityId.safeParse(id).success)) {
       errors.push('Use up to 20 valid player membership UUIDs separated by semicolons, or ALL.');
     }
+    if (index === 0 && globalQuoteError) errors.push('The CSV has invalid quoting. Check the header and quoted fields.');
     return {
       row: index + 2, recording: reference, startMs: parseTimestamp(read(1).trim()), endMs: parseTimestamp(read(2).trim()),
       audience, players: recipients.slice(0, maxImportRecipients), text: read(4).trim(), errors,
     };
-  }).map((row, index) => {
-    if (index === 0 && parsed.errors.some((error) => error.row === undefined || error.row === 0 || error.row > rows.length)) {
-      row.errors.push('The CSV has invalid quoting. Check the header and quoted fields.');
-    }
-    return row;
   });
-  const references = new Set(records.map((row) => row.recording));
+  const references = mappings.length ? new Set(records.map((row) => row.recording)) : null;
   const selected = new Map<string, string>();
   for (const { reference, recording } of mappings) {
-    if (!references.has(reference) || selected.has(reference)) {
+    if (!references?.has(reference) || selected.has(reference)) {
       throw new ApiError(422, 'INVALID_VIDEO_MAPPING', 'Supply one recording per CSV video reference.');
     }
     selected.set(reference, recording.toLowerCase());

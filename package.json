@@ -14,7 +14,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:e2e": "playwright test",
-    "check:deploy": "wrangler deploy --dry-run --env dev --outdir .wrangler/dry-run/dev && wrangler deploy --dry-run --env prod --outdir .wrangler/dry-run/prod"
+    "check:deploy": "wrangler deploy --dry-run --env dev --outdir .wrangler/dry-run/dev && wrangler deploy --dry-run --env prod --outdir .wrangler/dry-run/prod",
+    "load:test": "node scripts/load.mjs"
   },
   "dependencies": {
     "@noble/hashes": "2.4.0",

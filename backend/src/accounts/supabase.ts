@@ -6,8 +6,8 @@ export type AuthConfig = { url: string; publishableKey: string; secretKey: strin
 export async function supabaseFetch(url: URL, init: RequestInit) {
   try {
     return await fetch(url, { ...init, signal: AbortSignal.timeout(12_000), redirect: 'manual' });
-  } catch {
-    throw new ApiError(502, 'SUPABASE_UNAVAILABLE', 'The database or sign-in service is unreachable. Try again.');
+  } catch (cause) {
+    throw new ApiError(502, 'SUPABASE_UNAVAILABLE', 'The database or sign-in service is unreachable. Try again.', { cause });
   }
 }
 

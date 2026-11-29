@@ -25,8 +25,26 @@ describe('Worker health API', () => {
       });
       expect(log).toHaveBeenCalledOnce();
       const entry = log.mock.calls[0]?.[0];
-      expect(JSON.parse(entry)).toMatchObject({ route: healthPath, status: 200 });
-      expect(entry).not.toContain('private');
+      expect(entry).toMatchObject({ event: 'api.request', route: healthPath, status: 200 });
+      expect(JSON.stringify(entry)).not.toContain('private');
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it('classifies unexpected exceptions without logging provider data or secrets', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const response = await app.request(healthPath, {}, {
+        APP_ENV: 'dev',
+        get WORKER_VERSION(): never { throw new SyntaxError('sensitive provider payload'); },
+      });
+      expect(response.status).toBe(500);
+      expect(log).toHaveBeenCalledWith({
+        event: 'api.error', requestId: response.headers.get('x-request-id'), route: healthPath,
+        method: 'GET', status: 500, code: 'INTERNAL_ERROR', exceptionType: 'SyntaxError', durationMs: expect.any(Number),
+      });
+      expect(JSON.stringify(log.mock.calls)).not.toContain('sensitive provider payload');
     } finally {
       log.mockRestore();
     }

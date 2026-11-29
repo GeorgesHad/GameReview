@@ -1,4 +1,5 @@
 import { VideoError } from './error';
+import { exceptionType } from '../error';
 
 export type R2Stage = 'request_setup' | 'signing' | 'fetch' | 'response_read' | 'xml_parse' | 'response_validate';
 export type R2Operation = 'CreateMultipartUpload' | 'ListParts' | 'CompleteMultipartUpload' | 'HeadObject' |
@@ -51,14 +52,6 @@ export function providerFailure(code: string | undefined, status: number) {
     { startRejected: !!code && authorizationCodes.has(code) && [400, 401, 403].includes(status) });
   }
   return new R2Failure('provider_failure', 'R2 returned an unsuccessful S3 response. Check the status and provider code.');
-}
-
-const exceptionTypes = new Set(['Error', 'TypeError', 'ReferenceError', 'RangeError', 'SyntaxError', 'AbortError',
-  'TimeoutError', 'NetworkError', 'NotSupportedError', 'OperationError', 'InvalidStateError', 'DataError']);
-
-export function exceptionType(error: unknown) {
-  if (!(error instanceof Error)) return 'NonError';
-  return exceptionTypes.has(error.name) ? error.name : 'Error';
 }
 
 // Exception messages may contain secrets, URLs and provider XML. Map recognized

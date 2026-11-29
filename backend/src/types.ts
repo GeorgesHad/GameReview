@@ -8,5 +8,5 @@ export type AppEnv = {
     APP_ENV: HealthResponse['environment'];
     WORKER_VERSION?: { id: string; tag?: string };
   };
-  Variables: { requestId: string; videoService: VideoService; accounts: AccountsRepository };
+  Variables: { requestId: string; requestStarted: number; videoService: VideoService; accounts: AccountsRepository };
 };

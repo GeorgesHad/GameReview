@@ -1,6 +1,6 @@
 # Architecture
 
-Football Match Review is a modular monolith. Each environment has one Cloudflare Worker deployment and HTTPS origin. Cloudflare serves the built Vite assets and routes `/api` and `/api/*` to Hono before considering the SPA fallback. The public `GET /api/v1/health` liveness check identifies the running Worker without any external calls. A separate DEV route group supports the private video lab.
+Football Match Review is a modular monolith. The existing DEV Worker and HTTPS origin serve the live application. The dormant PROD configuration is retained for validation and future use. Cloudflare serves the built Vite assets and routes `/api` and `/api/*` to Hono before considering the SPA fallback. The public `GET /api/v1/health` liveness check identifies the running Worker without any external calls. A separate DEV route group supports the private video lab.
 
 | Location | Responsibility |
 | --- | --- |
@@ -46,13 +46,15 @@ Match expiry is checked during player reads and signing, before hourly cleanup b
 
 Restoration reserves bytes using the shared environment advisory lock and the stored original byte size and SHA-256. The client hashes incrementally, then the existing multipart API sends the file directly to a fresh private key. The logical recording and note timeline stay stable. The match remains archived until staff republishes after all recordings are available. Storage uses disjoint available, reserved and cleanup totals, including the DEV lab. Scoped team, category and largest-match totals are separate from the shared cap.
 
+The Phase 7 runner drives the same REST routes with bounded VUs and pacing. Its local integration fixture runs the real Hono API and embedded PostgreSQL migrations with simulated Auth and R2 transport. It reaches scheduled cleanup through the private Worker entry point. Cloudflare Observability remains the source of Worker CPU measurements. Ordinary successful application and provider events are sampled. Failures retain request IDs, safe application codes and redacted provider classifications. [Load testing](docs/load-testing.md) · [Live DEV operations](docs/operations.md)
+
 ## Requirements review and decisions to validate
 
 | Issue | Decision or validation gate |
 | --- | --- |
-| Private GitHub repository on GitHub Free | Environment secrets and protection rules are unavailable on this plan. DEV deploys after branch CI. PROD requires manual dispatch from `main` and an active GitHub PR approval of the final head. Use separate repository secrets and control write access. Solo ownership requires a second reviewer for the production gate. |
+| Private GitHub repository on GitHub Free | Environment secrets and protection rules are unavailable on this plan. Push directly to `develop`. CI checks gate its automatic DEV deployment. The PROD Wrangler configuration is dry-run only. Use repository secrets and restrict write access. |
 | R2 multipart signing and integrity | R2 documents `UploadPart` and composite SHA-256, but does not document a full-object SHA-256 for multipart. Probe browser SigV4 part upload, CORS, signed headers, ETags, resume and range requests in DEV. Use size and provider-supported integrity checks. A browser-computed whole-file digest supports exact file matching on restore and is not independent server verification. R2 can omit CORS headers on an expired URL, so design renewal without relying on the browser reading the provider's error body. |
-| Quota versus billing | Application byte caps and reservations target free usage. R2 meters GB-month and operations across the account and bucket controls cannot make a hard billing cap. Use decimal byte budgets of 250,000,000 DEV and 9,500,000,000 PROD initially. Confirm terms in the dashboard and get owner approval for any temporary POC budget change. |
+| Quota versus billing | Application byte caps and reservations target free usage. R2 meters GB-month and operations across the account and bucket controls cannot make a hard billing cap. DEV retains its deployed byte cap and falls back to 250,000,000. The owner may set one shared cap of up to 9,500,000,000 through `VIDEO_POC_LIMIT_BYTES` after reviewing account-wide headroom. |
 | Worker resource limits | Worker Free documentation lists 100,000 dynamic requests/day, 10 ms CPU per HTTP call and per Cron invocation, and 128 MB per isolate. Measure signed calls, auth, imports and Cron batch sizes in deployed DEV. Bound workloads using measurements. |
 | Private account recovery | A Supabase identity is global. A team admin may disable a membership, but multi-team account linking and recovery require an owner procedure. Validate server-side provisioning, token checks, collision handling and password change in DEV. Keep public signup disabled and rely on controlled provisioning of confirmed internal Auth identities. |
 | Browser and provider gaps | Define the supported device/browser matrix and validate native H.264/AAC seeking and PWA installation there. Verify live quotas, Supabase free project availability, provider grants and Worker smoke checks when accounts exist. |

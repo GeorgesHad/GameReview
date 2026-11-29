@@ -108,7 +108,11 @@ export async function matchRpc<T>(config: AuthConfig, name: string, args: object
     }
     throw new ApiError(502, 'MATCH_DATABASE_FAILED', 'The match database could not complete the request. Check the migration and try again.');
   }
-  return await response.json() as T;
+  try {
+    return await response.json() as T;
+  } catch (cause) {
+    throw new ApiError(502, 'MATCH_DATABASE_FAILED', 'The match database returned an unexpected response. Try again.', { cause });
+  }
 }
 
 export class MatchUploadRepository {

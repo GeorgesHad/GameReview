@@ -3,7 +3,7 @@
 **Status:** Approved functional scope; implementation-ready baseline  
 **Audience:** AI coding agent / ChatGPT Work  
 **Product name:** Football Match Review (working title)  
-**Deployment target:** Cloudflare Workers, with separate DEV and PROD environments  
+**Deployment target:** Cloudflare Workers, with existing DEV as the sole live environment and dormant PROD configuration
 **Budget objective:** $0/month for initial personal use, within provider free allowances
 
 ## 1. Implementation brief
@@ -36,7 +36,7 @@ Implement a small, maintainable modular monolith. Prefer standard libraries and 
 | Manual and automatic personal highlight playback | Academies, subscriptions, billing, self-service onboarding |
 | Storage quota enforcement, manual/automatic archiving | Native iOS/Android apps |
 | Restore original recordings without losing notes | Tactical drawing, live streaming, AI analysis |
-| Separate cloud DEV/PROD and useful diagnostics | Enterprise infrastructure / microservices |
+| Existing live DEV, dormant PROD configuration and useful diagnostics | Enterprise infrastructure / microservices |
 
 No public sign-up, no public videos, no requirement to view footage in the coach interface to create feedback. Coach playback may be available for verification, but must never be a prerequisite for publishing or editing notes.
 
@@ -212,10 +212,10 @@ The application should be easy to use on a mobile browser and desktop. Prioritiz
 
 ### Quota and accounting
 
-The free R2 Standard allowance is an account-wide monthly storage/operations allowance, not a hard provider-enforced storage ceiling or a lifetime upload limit. DEV and PROD share it. The aim is to rotate recordings, retaining notes separately; originals must remain backed up locally by the coach.
+The free R2 Standard allowance is an account-wide monthly storage/operations allowance, not a hard provider-enforced storage ceiling or a lifetime upload limit. All buckets in the Cloudflare account share it. DEV is the sole live environment. The aim is to rotate recordings, retaining notes separately; originals must remain backed up locally by the coach.
 
 - Display used, reserved and available capacity; use actual byte units consistently (decimal GB for provider budget; label GiB explicitly if displayed).
-- Set configurable, conservative per-environment limits whose sum remains below 10 GB, including safety margin. Suggested starting budgets: PROD 9.5 GB, DEV 0.25 GB, 0.25 GB remaining margin. These are policy defaults, not per-team free allowances; adjust explicitly if a recording cannot fit.
+- Enforce one conservative environment-wide storage cap for permanent videos, the DEV lab, restorations and pending cleanup. Preserve the existing DEV cap on deployment. The default is 250,000,000 bytes. The owner may set `VIDEO_POC_LIMIT_BYTES` to up to 9,500,000,000 bytes after checking account-wide usage and the applicable allowance.
 - Reserve declared upload bytes transactionally before issuing upload authority; account for concurrent uploads and incomplete multipart sessions. Verify actual part/object sizes; reject/clean up oversized or invalid uploads. Where provider signing supports it, bind the expected part length/checksum. A browser declaration by itself is not a hard provider-side byte limit.
 - Include all stored objects and active reservations (no double counting of completed bytes already reserved). Reconcile known generations and multipart state in bounded batches. Keep uncertain generations accounted for and verify provider cleanup before admitting new capacity. Leave unidentified bucket objects for operator review.
 - Shared team usage may be displayed per team, but one overall environment cap must govern all teams. Do not promise each team a separate 10 GB free allocation.
@@ -302,20 +302,13 @@ Use a documented `/api/v1` namespace and ordinary JSON/HTTP contracts. Example r
 - Provide clear states for login, no team, empty matches, draft, published, archived, upload progress/hash calculation, validation errors, expired playback links, network interruption, quota full and cleanup failure.
 - No coach video-analysis editor. Basic playback for verification is allowed but not mandatory for administrative workflows.
 
-## 13. DEV, PROD and owner setup
+## 13. Live DEV and owner setup
 
-| Item | DEV | PROD |
-|---|---|---|
-| Git branch (proposed) | `develop` | `main` |
-| Worker / URL | Separate DEV Worker and URL | Separate PROD Worker and URL |
-| Supabase | Dedicated free project and test users | Dedicated free project and real users |
-| R2 | Private test bucket, small files | Private match bucket |
-| Secrets | DEV only | PROD only |
-| Cron | Scoped to DEV resources | Scoped to PROD resources |
+- Use the existing DEV Worker, URL, Supabase project and private R2 bucket as the sole live environment. Preserve the unused PROD configuration for dry runs and future decisions.
+- Configure GitHub CI to install locked dependencies and run lint, type checks, unit, integration and browser tests, the production build and Worker dry runs. Push directly to `develop`. After checks pass, deploy the same revision to DEV and smoke test the revision and frontend shell.
+- Document rollback and database migration compatibility. Worker rollback changes the application revision. Database rollback or recovery is a separate owner operation.
+- Use dedicated test accounts and disposable fixtures. Keep uploaded test files bounded. Run paced load testing separately from deployment. Keep hosted tests explicitly authorized and bounded. Check actual CPU in Cloudflare and provider usage in the relevant dashboards.
 
-- Configure GitHub CI: install locked dependencies, lint, type-check, unit tests, build and applicable integration/browser tests. Gate deployment on checks.
-- Deploy DEV automatically from its branch or a suitable preview workflow. Owner manually validates deployed DEV using sample files/CSV. Deploy PROD only after approved merge. Document rollback and database migration compatibility; application rollback alone does not undo data migrations.
-- Do not point DEV at PROD data, credentials or buckets. Keep test files small and explicitly delete them after use. For the large-file proof of concept use a controlled one-off budget/configuration adjustment and clean up afterward; do not silently exceed the total cap.
 - Owner accounts: GitHub, Cloudflare (Workers and R2 with billing activation/payment method as required), Supabase. No Render, VPS, paid domain or app-store account required. Use default HTTPS `workers.dev` URLs initially.
 - Provide a precise setup guide for creating projects/buckets, account-scoped R2 credentials, CORS, Supabase Auth settings, SQL migrations, initial team/admin, GitHub integration, Worker bindings, secrets, cron and deployments. Include `.env.example` or documented names without real values.
 - Use least-privilege credentials. Supabase public/publishable config may be exposed as intended; server secret/service-role credentials and R2 signing keys must never be included in frontend assets.
@@ -324,7 +317,7 @@ Use a documented `/api/v1` namespace and ordinary JSON/HTTP contracts. Example r
 
 ## 14. Reliability and observability
 
-- Structured logs with request IDs, route/action, status, timing and safe error context. Log full internal errors to appropriate server logs without exposing secrets/private content.
+- Use structured logs with request IDs, route/action, status, elapsed wall time where available and safe error classifications. Sample ordinary success logs and omit credentials, tokens, full signed URLs, notes and raw provider bodies.
 - Distinguish auth, validation, quota, upload, R2, DB, CSV and playback failures. Provide actionable client errors and retry controls where appropriate.
 - Do not consume Worker CPU processing large video bytes or calculating whole-file hashes. Bound CSV imports, scheduled cleanup batches and request workloads; avoid N+1 database queries. Test against actual free-plan CPU limits, including auth/signing and import routes; network wait is different from CPU time.
 - Ensure upload retry, partial cleanup, concurrent reservations and archive/restore operations behave predictably after interrupted network requests or transient failures. Use idempotency and explicit lifecycle states, not assumptions about exactly-once execution.
@@ -369,7 +362,7 @@ Run authorization tests for both valid and invalid paths. Mocking R2 alone is no
    - **Phase 4.1, flexible video mapping and note reassignment:** map external CSV references to existing recordings and move notes with atomic validation.
 5. **Player playback:** full match, manual/auto highlights, cross-video transitions, URL renewal, mobile/PWA polish.
 6. **Retention/restoration:** quota reconciliation, archive cron, restore with stable IDs/checksum, failure recovery.
-7. **Release:** integration and regression tests, DEV load tests for Worker CPU, CSV imports and concurrent users, deployment docs, safe logs and PROD readiness report.
+7. **Operational readiness:** bounded load scenarios, regression coverage, safe logs, DEV cost monitoring, recovery and a performance report. Track actual Worker CPU, live R2 range traffic and physical-device acceptance separately.
 
 Each milestone must build and have clear tests. No need to build optional features before V1 acceptance.
 
@@ -401,3 +394,10 @@ Remaining implementation checks: current provider limits, supported presigned mu
 - Order the highlight queue by video order, start timestamp and stable note identity. Allow pause, replay and next or previous highlight. Stop a superseded selection when a mode or note changes.
 - Renew playback authorization through the existing scoped endpoint. Preserve the current clip, position, speed and view during renewal when the browser supports it. Stop after an authorization denial.
 - Staff can delete selected visible notes from draft or published matches with explicit confirmation. Reject the entire selection if any note is outside the match or cannot be deleted. Preserve videos and unselected notes.
+
+## 19. Phase 7 operational readiness
+
+- Keep deploy and database workflows scoped to existing live DEV and retain the dormant PROD configuration. Keep load testing outside the deployment job.
+- Exercise authentication, player review, coach analysis, bounded upload and reservation contention, and foreground traffic during private scheduled maintenance. Record request count, throughput, status, error and timeout rates and latency percentiles. Distinguish client timing from Worker CPU and simulated providers from live results.
+- Verify lazy playback and native Range transfer using a large synthetic MP4 locally. Keep live provider and physical-device measurements pending until executed.
+- Document free-plan usage, safe diagnostics, branch and deployment revision, manual SQL and Auth backups and recovery using exact original MP4s. Defer inactivity-based expiry for long-running uploads to Phase 8.

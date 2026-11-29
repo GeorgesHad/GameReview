@@ -1,8 +1,9 @@
 import { AwsClient } from 'aws4fetch';
 import { XMLParser } from 'fast-xml-parser';
 import type { SignedVideoUrl } from '../../../shared/contracts/video-poc';
+import { exceptionType, sampleSuccess } from '../error';
 import type { R2Config } from './config';
-import { exceptionFailure, exceptionType, providerCode, providerFailure, providerRequestId, R2Failure } from './r2-diagnostics';
+import { exceptionFailure, providerCode, providerFailure, providerRequestId, R2Failure } from './r2-diagnostics';
 import type { R2Operation, R2Stage } from './r2-diagnostics';
 
 export type R2Part = { number: number; bytes: number; etag: string };
@@ -199,7 +200,7 @@ export class R2VideoStore {
     });
     try {
       const result = await task(trace);
-      console.info({ ...fields(), outcome: 'ok' });
+      if (sampleSuccess(this.requestId)) console.info({ ...fields(), outcome: 'ok' });
       return result;
     } catch (error) {
       const failure = error instanceof R2Failure ? error : exceptionFailure(trace.stage, error, trace.signal?.aborted ?? false);

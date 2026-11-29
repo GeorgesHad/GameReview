@@ -19,11 +19,14 @@ async function rangeServer(file: string, throttle: boolean) {
   const { size } = await stat(file);
   const requests: { start: number; ranged: boolean; path: string }[] = [];
   let transferred = 0;
+  const active = new Map<string, number>();
   const server = createServer((request, response) => {
     const range = /^bytes=(\d+)-(\d*)$/.exec(request.headers.range ?? '');
     const start = range ? Number(range[1]) : 0;
     const end = range?.[2] ? Math.min(size - 1, Number(range[2])) : size - 1;
-    requests.push({ start, ranged: !!range, path: request.url ?? '' });
+    const path = (request.url ?? '').split('?')[0]!;
+    requests.push({ start, ranged: !!range, path });
+    active.set(path, (active.get(path) ?? 0) + 1);
     response.writeHead(range ? 206 : 200, {
       'Accept-Ranges': 'bytes', 'Content-Type': 'video/mp4', 'Cache-Control': 'private, no-store',
       'Content-Length': end - start + 1, ...(range && { 'Content-Range': `bytes ${start}-${end}/${size}` }),
@@ -43,13 +46,16 @@ async function rangeServer(file: string, throttle: boolean) {
       response.end();
     };
     void send().catch(() => response.destroy());
-    response.on('close', () => stream.destroy());
+    response.on('close', () => {
+      stream.destroy();
+      active.set(path, (active.get(path) ?? 1) - 1);
+    });
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const address = server.address();
   if (!address || typeof address === 'string') throw new Error('Range server did not start');
   return {
-    origin: `http://127.0.0.1:${address.port}`, size, requests, transferred: () => transferred,
+    origin: `http://127.0.0.1:${address.port}`, size, requests, active: (path: string) => active.get(path) ?? 0, transferred: () => transferred,
     close: () => new Promise<void>((resolve) => { server.close(() => resolve()); server.closeAllConnections(); }),
   };
 }
@@ -126,6 +132,8 @@ test('plays manual and automatic highlights, advances full match video, and supp
     await expect.poll(() => video.evaluate((item) => (item as HTMLVideoElement).paused && Math.abs((item as HTMLVideoElement).currentTime - 2.9) < 0.12)).toBe(true);
     const viewport = page.getByLabel('Video viewport');
     const before = signed.length;
+    await expect.poll(() => media.active(`/${first}.mp4`)).toBe(0);
+    const mediaBefore = media.requests.length;
     if (isMobile) {
       const box = (await viewport.boundingBox())!;
       const cdp = await page.context().newCDPSession(page);
@@ -150,6 +158,7 @@ test('plays manual and automatic highlights, advances full match video, and supp
     await page.getByRole('button', { name: 'Reset zoom' }).click();
     await expect(page.getByLabel('Video magnification')).toHaveText('1×');
     expect(signed).toHaveLength(before);
+    expect(media.requests).toHaveLength(mediaBefore);
     await page.getByRole('button', { name: 'Fullscreen', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Exit fullscreen' })).toBeVisible();
     await page.getByRole('button', { name: 'Zoom in' }).click();
@@ -237,11 +246,21 @@ test('uses real HTTP ranges when jumping to separate highlights', async ({ page 
       await expect.poll(() => video.evaluate((item, boundary) => (item as HTMLVideoElement).paused && Math.abs((item as HTMLVideoElement).currentTime - boundary) < 0.15, end)).toBe(true);
     }
     await page.getByRole('button', { name: 'Stop video' }).click();
+    await expect.poll(() => media.active(`/${first}.mp4`)).toBe(0);
     expect(media.requests.some((request) => request.ranged)).toBe(true);
     if (large) {
       console.info(`Range fixture: ${media.transferred()} bytes served of ${media.size} across ${media.requests.length} requests`);
       expect(media.requests.some((request) => request.start > media.size / 2)).toBe(true);
       expect(media.transferred()).toBeLessThan(media.size / 2);
+
+      await page.getByRole('button', { name: 'Watch match' }).click();
+      await expect.poll(() => media.active(`/${first}.mp4`)).toBeGreaterThan(0);
+      const originalRequests = media.requests.filter(({ path }) => path === `/${first}.mp4`).length;
+      await page.getByRole('button', { name: 'Watch my highlights' }).click();
+      await page.getByRole('button', { name: /Press together/ }).click();
+      await expect(video).toHaveAttribute('src', new RegExp(second));
+      await expect.poll(() => media.active(`/${first}.mp4`)).toBe(0);
+      expect(media.requests.filter(({ path }) => path === `/${first}.mp4`)).toHaveLength(originalRequests);
     }
   } finally { await media.close(); }
 });

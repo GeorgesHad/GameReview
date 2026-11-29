@@ -5,3 +5,15 @@ export class ApiError extends Error {
     super(message, options);
   }
 }
+
+const exceptionTypes = new Set(['Error', 'TypeError', 'ReferenceError', 'RangeError', 'SyntaxError', 'AbortError',
+  'TimeoutError', 'NetworkError', 'NotSupportedError', 'OperationError', 'InvalidStateError', 'DataError']);
+
+export function exceptionType(error: unknown) {
+  if (!(error instanceof Error)) return 'NonError';
+  return exceptionTypes.has(error.name) ? error.name : 'Error';
+}
+
+export function sampleSuccess(requestId: string) {
+  return requestId.startsWith('0');
+}
