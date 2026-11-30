@@ -8,8 +8,8 @@ import { PlayerPicker } from './PlayerPicker';
 
 const field = (data: FormData, name: string) => String(data.get(name) ?? '');
 export const roles: Record<Role, string> = { player: 'Player', coach: 'Coach', admin: 'Admin' };
-type Action = 'create' | 'link' | 'edit' | 'reset' | 'remove' | 'assign';
-type Form = { action: 'create' | 'link' } | { action: 'edit' | 'reset' | 'remove' | 'assign'; member: Member };
+type Action = 'create' | 'link' | 'edit' | 'reset' | 'remove' | 'delete-player' | 'assign';
+type Form = { action: 'create' | 'link' } | { action: 'edit' | 'reset' | 'remove' | 'delete-player' | 'assign'; member: Member };
 
 export function TeamRoster({ team, category, activeCategoryId, userId }: { team: Team; category?: Category; activeCategoryId?: string | undefined; userId: string }) {
   const [page, setPage] = useState<RosterPage | null>(null);
@@ -58,10 +58,14 @@ export function TeamRoster({ team, category, activeCategoryId, userId }: { team:
 
     setWorking(true); setError(''); setNotice('');
     try {
-      await applicationApi(path, { method: action === 'remove' ? 'DELETE' : action === 'edit' ? 'PATCH' : 'POST', ...(body ? { body: JSON.stringify(body) } : {}) });
+      await applicationApi(path, { method: action === 'remove' || action === 'delete-player' ? 'DELETE' : action === 'edit' ? 'PATCH' : 'POST', ...(body ? { body: JSON.stringify(body) } : {}) });
       setForm(null);
+      if (action === 'delete-player') {
+        setPage((current) => current && { ...current, members: current.members.filter(({ id }) => id !== member?.id) });
+      }
       setGeneration((previous) => previous + 1);
-      setNotice(action === 'reset' ? 'Password reset. Share the new password privately.' : 'Roster saved.');
+      setNotice(action === 'reset' ? 'Password reset. Share the new password privately.'
+        : action === 'delete-player' ? `${member?.displayName} was removed from ${team.name}.` : 'Roster saved.');
     } catch (cause) { setError((cause as Error).message); }
     finally {
       const passwordInput = element.elements.namedItem('password');
@@ -90,7 +94,7 @@ export function TeamRoster({ team, category, activeCategoryId, userId }: { team:
     setPage(null); setForm(null); setError(''); setFilters(params.toString());
   }
 
-  const actionLabel: Record<Action, string> = { create: 'Create account', link: 'Link or assign user', edit: 'Save membership', reset: 'Confirm password reset', remove: 'Confirm category removal', assign: 'Assign category' };
+  const actionLabel: Record<Action, string> = { create: 'Create account', link: 'Link or assign user', edit: 'Save membership', reset: 'Confirm password reset', remove: 'Confirm category removal', 'delete-player': 'Confirm player deletion', assign: 'Assign category' };
   return (
     <section className="lab-panel space-y-4" aria-labelledby="roster-title">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -143,7 +147,8 @@ export function TeamRoster({ team, category, activeCategoryId, userId }: { team:
           </select></label>}
           {form.action === 'reset' && <label className="lab-label">New password<input className="lab-input" name="password" type="password" minLength={minimumPasswordLength} autoComplete="new-password" required /></label>}
           {form.action === 'remove' && <p>Remove access to {category?.name}?</p>}
-          <div className="flex gap-2"><button className="lab-button lab-primary" disabled={working}>{actionLabel[form.action]}</button>
+          {form.action === 'delete-player' && <p>Remove this player from {team.name} and all its categories? Their login, other teams, and past notes are kept.</p>}
+          <div className="flex flex-wrap gap-2"><button className={`lab-button ${form.action === 'delete-player' ? 'note-danger' : 'lab-primary'}`} disabled={working}>{actionLabel[form.action]}</button>
             <button type="button" className="lab-button" disabled={working} onClick={() => setForm(null)}>Cancel</button></div>
         </form>
       )}
@@ -160,6 +165,8 @@ export function TeamRoster({ team, category, activeCategoryId, userId }: { team:
               <p className="text-sm text-[#b9c7bc]">{item.username && `@${item.username} · `}{roles[item.role]} · {!item.active && 'Inactive · '}{item.active && item.role === 'admin' ? 'All categories' : assigned.join(', ') || 'Unassigned'}</p></div>
             {manageable && <div className="flex flex-wrap gap-2">
               <button className="lab-button" disabled={working} aria-label={`Edit ${item.displayName}`} onClick={() => prepare({ member: item, action: 'edit' })}>Edit</button>
+              {!category && item.role === 'player' && <button className="lab-button note-danger" disabled={working}
+                aria-label={`Delete player ${item.displayName}`} onClick={() => prepare({ member: item, action: 'delete-player' })}>Delete player</button>}
               {item.canResetPassword && <button className="lab-button" disabled={working} onClick={() => prepare({ member: item, action: 'reset' })}>Reset password</button>}
               {category ? <button className="lab-button" disabled={working} onClick={() => prepare({ member: item, action: 'remove' })}>Remove from category</button>
                 : item.active && item.role !== 'admin' && team.categories.some((entry) => !item.categoryIds.includes(entry.id))

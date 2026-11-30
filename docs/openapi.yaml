@@ -250,6 +250,14 @@ paths:
       responses:
         '204': { description: Saved. }
         default: { $ref: '#/components/responses/AccountError' }
+    delete:
+      operationId: deleteTeamPlayer
+      summary: Remove a player from the team and its categories as a team admin
+      description: Preserves the shared identity, other team memberships, and historical notes. Repeating the removal succeeds.
+      security: [{ AppBearer: [] }]
+      responses:
+        '204': { description: Player removed. }
+        default: { $ref: '#/components/responses/AccountError' }
   /api/v1/teams/{teamId}/members/{memberId}/reset-password:
     parameters:
       - $ref: '#/components/parameters/TeamId'

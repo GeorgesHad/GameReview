@@ -59,6 +59,12 @@ on conflict (team_id, user_id) do update set expires_at = now() + interval '7 da
 
 The database workflow on `develop` includes the DEV-only lab migrations.
 
+### Delete a player from a team
+
+As a team admin, open **Team directory**, find the player, and select **Delete player**. Confirm removal from the team and all its categories. The player disappears from the directory, and their login, other teams, and historical notes are kept. For a temporary suspension, use **Edit** and clear **Active team membership**. Coaches can still use **Remove from category** in their category roster.
+
+Apply DEV migration `20261130004000` through the **Apply Supabase migrations** workflow on `develop` before using player deletion.
+
 ## Enable the DEV video lab
 
 The Phase 1 DEV Worker and deployment smoke test have passed. The following setup applies to `football-match-review-dev` only. The live DEV app links to the authorized video lab.

@@ -99,6 +99,7 @@ football-review/
 - **Coaches** manage players, matches, recordings, uploads, notes, CSV imports, publication and storage lifecycle actions within assigned categories. They cannot manage coaches, create categories or grant roles.
 - **Admins** have access to all existing and future categories in their own parent team. They can create or edit categories, manage players and coaches, assign coaches to categories, and promote coaches to admin or demote other admins. They cannot act across independent parent teams.
 - Internal user and parent membership UUIDs remain stable. Users do not maintain player codes or shirt numbers. Removing a category assignment preserves other assignments and historical notes. Disabling a parent membership ends new access to all its categories. Roster operations cannot change the actor's own authorization or category assignment. The last active admin is protected from removal and demotion, including concurrent changes.
+- Team admins can remove a player from the team after confirmation. This revokes team and category access, hides the player from the directory and preserves the shared identity, other teams, and historical note assignments.
 - The owner provisions independent teams and their first admins through controlled setup. New teams start without categories. No public team creation, global administration UI or academy hierarchy beyond categories is in scope.
 
 ### Account workflow

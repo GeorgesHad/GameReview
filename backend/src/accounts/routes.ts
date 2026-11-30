@@ -150,6 +150,10 @@ accountRoutes.patch(`${directory}/:memberId`, authenticate, limitedBody, async (
   await context.get('accounts').updateMember(id(context.req.param('teamId')), id(context.req.param('memberId')), member);
   return context.body(null, 204);
 });
+accountRoutes.delete(`${directory}/:memberId`, authenticate, async (context) => {
+  await context.get('accounts').removeTeamPlayer(id(context.req.param('teamId')), id(context.req.param('memberId')));
+  return context.body(null, 204);
+});
 accountRoutes.post(roster, authenticate, limitedBody, async (context) => {
   const team = id(context.req.param('teamId'));
   const scope = id(context.req.param('categoryId'));

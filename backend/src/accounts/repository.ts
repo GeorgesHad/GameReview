@@ -14,12 +14,13 @@ const databaseErrors = {
   SELF_MANAGEMENT_FORBIDDEN: [403, 'Ask another authorized coach to update your membership.'],
   LINK_APPROVAL_REQUIRED: [403, 'Ask the owner to approve linking this user to the team.'],
   PASSWORD_RESET_RESTRICTED: [403, 'This account requires its own password change or owner recovery.'],
+  PLAYER_REQUIRED: [409, 'Only players can be deleted from the team.'],
   MEMBER_NOT_FOUND: [404, 'This membership was not found in the selected roster.'],
   CATEGORY_NOT_FOUND: [404, 'This category was not found in the selected team.'],
   CATEGORY_CHANGED: [409, 'This category was renamed. Refresh and review it before deleting.'],
   CATEGORY_HAS_MATCHES: [409, 'Remove all matches in this category, including archived matches, and finish their video cleanup before deleting the category.'],
   CATEGORY_NAME_TAKEN: [409, 'A category already uses this name in the team.'],
-  MEMBERSHIP_UNAVAILABLE: [409, 'This account already has a membership. An admin can reactivate it if needed.'],
+  MEMBERSHIP_UNAVAILABLE: [409, 'This account already has a membership record. Ask a team admin to check its status.'],
   LAST_ADMIN: [409, 'Keep at least one active admin on the team.'],
   COACH_TRANSITION_REQUIRED: [409, 'Change the role to regular coach before elevating or changing to player.'],
   PASSWORD_RESET_PENDING: [409, 'A password reset is still in progress. Try again in two minutes.'],
@@ -96,6 +97,10 @@ export class AccountsRepository {
   updateMember(team: string, id: string, member: MemberUpdate) {
     return this.rpc('app_update_team_member', { p_team: team, p_member: id, p_name: member.displayName,
       p_role: member.role, p_active: member.active });
+  }
+
+  removeTeamPlayer(team: string, id: string) {
+    return this.rpc('app_remove_team_player', { p_team: team, p_member: id });
   }
 
   beginReset(team: string, category: string | null, member: string) {

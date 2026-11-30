@@ -21,3 +21,5 @@ The [Phase 6 DEV checklist](README.md#deploy-and-verify-phase-6-on-dev) covers t
 Phase 7 keeps automatic deployment from direct pushes to `develop`. The existing DEV cap stays in place unless the owner changes it. The unused PROD configuration remains available for dry runs. [Phase 7 performance report](docs/phase7-performance.md) · [Live DEV operations](docs/operations.md) · [Phase 8 backlog](docs/phase8-backlog.md)
 
 Phase 8 requires four forward DEV migrations. Live R2 retry and multi-day uploads, hosted Auth recovery, and physical-device fullscreen checks remain pending. [Phase 8 rollout and acceptance](README.md#deploy-and-verify-phase-8-on-dev)
+
+The Phase 8 player deletion follow-up adds admin-confirmed team removal while retaining historical note references and shared accounts. Live use requires migration `20261130004000`.

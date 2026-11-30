@@ -614,3 +614,72 @@ it('renews restoration and DEV lab uploads using the same inactivity policy', as
   expect(abandoned).not.toBeNull();
   expect(await labActivity('reconcile', parts, abandoned!.busy_until)).toBeNull();
 });
+
+it('lets only team admins remove a player while preserving their notes, login and other teams', async () => {
+  const player = id(210);
+  const member = id(211);
+  const awayMember = id(212);
+  const recording = id(213);
+  await db.query("insert into auth.users(id,email) values ($1,'departing-player@example.test')", [player]);
+  await db.query("insert into profiles(user_id,display_name) values ($1,'Departing Player')", [player]);
+  await db.query("insert into account_usernames(user_id,username) values ($1,'departing-player')", [player]);
+  await db.query("insert into team_memberships(id,team_id,user_id,role) values ($1,$3,$5,'player'),($2,$4,$5,'player')",
+    [member, awayMember, team, otherTeam, player]);
+  await db.query("insert into category_memberships(team_id,category_id,membership_id) values ($1,$2,$4),($1,$3,$4),($5,$6,$7)",
+    [team, category, otherCategory, member, otherTeam, awayCategory, awayMember]);
+
+  const match = await makeMatch();
+  const { row } = await uploads<{ row: Upload }>(match, recording, 'reserve', reserve('departure.mp4', 10, 9_500_000_000));
+  await available(match, recording, row, 'departure');
+  const note = await analysis<{ id: string }>(coach, match, 'save', {
+    recording, startMs: 100, endMs: 900, audience: 'assigned', players: [member], text: 'Historical feedback',
+  });
+  await matches(coach, match, 'publish');
+  expect(await matches(player, match, 'detail')).toMatchObject({ id: match });
+
+  const env = { APP_ENV: 'local', SUPABASE_URL: 'https://fixture.supabase.co', SUPABASE_PUBLISHABLE_KEY: 'fixture-publishable',
+    SUPABASE_SERVER_SECRET_KEY: 'fixture-server-key' } as const;
+  vi.stubGlobal('fetch', async (url: URL, init: RequestInit) => {
+    if (url.pathname === '/auth/v1/user') {
+      const token = new Headers(init.headers).get('Authorization')!;
+      const { sub } = JSON.parse(Buffer.from(token.split('.')[1]!, 'base64url').toString());
+      return Response.json({ id: sub });
+    }
+    expect(url.pathname).toBe('/rest/v1/rpc/app_remove_team_player');
+    const { p_actor, p_team, p_member } = JSON.parse(String(init.body));
+    try {
+      await db.query('select app_remove_team_player($1,$2,$3)', [p_actor, p_team, p_member]);
+      return new Response(null, { status: 204 });
+    } catch (cause) {
+      const error = cause as Error & { code: string };
+      return Response.json({ message: error.message }, { status: Number(error.code.slice(2)) });
+    }
+  });
+  const remove = (actor: string, target = member) => {
+    const claims = { iss: `${env.SUPABASE_URL}/auth/v1`, aud: 'authenticated', sub: actor, exp: Math.floor(Date.now() / 1000) + 600 };
+    const headers = { Authorization: `Bearer fixture.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.fixture` };
+    return app.request(`/api/v1/teams/${team}/members/${target}`, { method: 'DELETE', headers }, env);
+  };
+  try {
+    expect((await remove(coach)).status).toBe(403);
+    expect((await remove(player)).status).toBe(403);
+    expect((await remove(admin, awayMember)).status).toBe(404);
+    expect((await remove(admin, coachM)).status).toBe(409);
+    await db.query("update profiles set password_reset_lease = gen_random_uuid(), password_reset_until = now() + interval '2 minutes' where user_id = $1", [player]);
+    expect((await remove(admin)).status).toBe(409);
+    await db.query("update profiles set password_reset_lease = null, password_reset_until = null where user_id = $1", [player]);
+    expect((await remove(admin)).status).toBe(204);
+    expect((await remove(admin)).status).toBe(204);
+  } finally { vi.unstubAllGlobals(); }
+
+  const directory = await sql<{ id: string }[]>("select app_team_directory($1,$2,'departing-player',null,null,null,null) as value", admin, team);
+  expect(directory).toEqual([]);
+  expect(await sql("select app_login_identity('departing-player') as value")).toMatchObject({ userId: player });
+  expect(await sql('select app_me($1) as value', player)).toMatchObject({ teams: [expect.objectContaining({ id: otherTeam })] });
+  expect(await sql('select count(*)::int as value from category_memberships where membership_id=$1 and not active', member)).toBe(2);
+  await expect(matches(player, match, 'detail')).rejects.toMatchObject({ message: 'MATCH_SCOPE_REQUIRED' });
+  await expect(db.query("select app_update_team_member($1,$2,$3,'Departing Player','player',true)", [admin, team, member]))
+    .rejects.toMatchObject({ message: 'MEMBER_NOT_FOUND' });
+  expect(await analysis<Note[]>(coach, match, 'list')).toMatchObject([{ id: note.id, players: [{ id: member }] }]);
+  expect(await sql("select has_function_privilege('authenticated','app_remove_team_player(uuid,uuid,uuid)','EXECUTE') as value")).toBe(false);
+});

@@ -54,9 +54,17 @@ test('protects routes, persists team and session across reload, and signs out', 
     route.fulfill({ json: { used: 0, reserved: 0, cleanup: 0, limit: 250_000_000 } }));
 
   let assigned = false;
+  let deleted = false;
+  let deleteCalls = 0;
+  await page.route(`**/api/v1/teams/${adminTeam}/members/${candidateId}`, async (route) => {
+    expect(route.request().method()).toBe('DELETE');
+    deleteCalls++;
+    deleted = true;
+    return route.fulfill({ status: 204 });
+  });
   await page.route(`**/api/v1/teams/${adminTeam}/members*`, async (route) => {
     const url = new URL(route.request().url());
-    if (url.searchParams.get('q') === 'sam' && url.searchParams.get('role') === 'player' &&
+    if (!deleted && url.searchParams.get('q') === 'sam' && url.searchParams.get('role') === 'player' &&
         url.searchParams.get('status') === 'active' && url.searchParams.get('category') === general) {
       return route.fulfill({ json: { members: [{ id: candidateId, userId: candidateId, username: 'sam', displayName: 'Sam Player',
         role: 'player', active: true, categoryIds: [general], canResetPassword: false }], next: null } });
@@ -100,6 +108,16 @@ test('protects routes, persists team and session across reload, and signs out', 
   await page.getByRole('combobox', { name: 'Status', exact: true }).selectOption('active');
   await page.getByRole('button', { name: 'Apply filters' }).click();
   await expect(page.getByRole('heading', { name: 'Sam Player' })).toBeVisible();
+  const deletePlayer = page.getByRole('button', { name: 'Delete player Sam Player' });
+  await deletePlayer.click();
+  await expect(page.getByText(/Remove this player from Green FC and all its categories/)).toBeVisible();
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  expect(deleteCalls).toBe(0);
+  await deletePlayer.click();
+  await page.getByRole('button', { name: 'Confirm player deletion' }).click();
+  await expect(page.getByText('Sam Player was removed from Green FC.')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Sam Player' })).toHaveCount(0);
+  expect(deleteCalls).toBe(1);
   await page.getByLabel('Active team').selectOption(coachTeam);
   await expect(page.getByRole('link', { name: 'Team directory' })).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'Categories', exact: true })).toHaveCount(0);
