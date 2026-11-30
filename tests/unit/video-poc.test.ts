@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import app from '../../backend/src';
-import { videoConfig } from '../../backend/src/video-poc/config';
+import { r2Config } from '../../backend/src/video-poc/config';
 import { R2VideoStore } from '../../backend/src/video-poc/r2';
 import { R2Failure } from '../../backend/src/video-poc/r2-diagnostics';
 import { VideoService } from '../../backend/src/video-poc/service';
 import type { VideoRow } from '../../backend/src/video-poc/supabase';
-import { partBytes, sizeOfPart, videoPocPath } from '../../shared/contracts/video-poc';
+import { partBytes, sizeOfPart } from '../../shared/contracts/video-poc';
 
 const id = 'a58701af-1f73-44fc-ace0-6d039a5860c3';
 const team = '8be46735-cf65-4baf-8610-a300114ecf48';
@@ -30,7 +30,6 @@ const row: VideoRow = {
 function setup(rowInitial = row) {
   let current: VideoRow | undefined = { ...rowInitial };
   const db = {
-    list: vi.fn(async () => current ? [current] : []), usage: vi.fn(async () => current?.size_bytes ?? 0),
     partActivity: vi.fn(async (record: VideoRow) => record.expires_at),
     get: vi.fn(async () => current), reserve: vi.fn(async (): Promise<{ result: 'existing' | 'created'; row: VideoRow }> => ({ result: 'existing', row: rowInitial })),
     claim: vi.fn(async (record: VideoRow, status: 'completing' | 'deleting'): Promise<VideoRow | undefined> => {
@@ -50,7 +49,7 @@ function setup(rowInitial = row) {
     head: vi.fn<() => Promise<{ bytes: number; type: string } | null>>(async () => null), complete: vi.fn(async () => {}),
     abort: vi.fn(async () => {}), abortUnknown: vi.fn(async () => {}), delete: vi.fn(async () => {}),
   };
-  return { service: new VideoService(db, r2, 6_000_000_000), db, r2, parts };
+  return { service: new VideoService(db, r2), db, r2, parts };
 }
 
 afterEach(() => {
@@ -70,7 +69,7 @@ describe('R2 diagnostics', () => {
       { status },
     ));
     vi.stubGlobal('fetch', fetch);
-    const store = new R2VideoStore(videoConfig(env)!, 'app-fixture');
+    const store = new R2VideoStore(r2Config(env)!, 'app-fixture');
     await expect(store.start(id)).rejects.toMatchObject({ category, startRejected });
     expect((fetch.mock.calls[0]?.[0] as Request).redirect).toBe('manual');
     expect(warn).toHaveBeenCalledWith(expect.objectContaining({
@@ -83,7 +82,7 @@ describe('R2 diagnostics', () => {
 
   it('distinguishes signing, network, redirect and malformed XML without printing exception details verbatim', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const store = new R2VideoStore(videoConfig(env)!, 'app-fixture');
+    const store = new R2VideoStore(r2Config(env)!, 'app-fixture');
     const secret = 'signed-url-query-must-not-leak';
     const sign = vi.spyOn(crypto.subtle, 'importKey').mockRejectedValueOnce(new TypeError(`crypto failed ${secret}`));
     const fetch = vi.fn().mockRejectedValueOnce(new TypeError(`fetch failed https://example.test/?X-Amz-Signature=${secret}`))
@@ -111,7 +110,7 @@ describe('R2 diagnostics', () => {
         </ListMultipartUploadsResult>`))
       .mockResolvedValueOnce(new Response('<Error><Code>NoSuchUpload</Code></Error>', { status: 404 }));
     vi.stubGlobal('fetch', fetch);
-    const store = new R2VideoStore(videoConfig(env)!, 'app-fixture');
+    const store = new R2VideoStore(r2Config(env)!, 'app-fixture');
     await expect(store.abortUnknown(id)).rejects.toMatchObject({ category: 'malformed_response' });
     expect(fetch).toHaveBeenCalledTimes(1);
     await expect(store.abortUnknown(id)).resolves.toBeUndefined();
@@ -122,65 +121,18 @@ describe('R2 diagnostics', () => {
   });
 });
 
-describe('DEV video authorization', () => {
-  it('disables the routes outside DEV or when unconfigured and denies an anonymous caller in DEV', async () => {
-    const fetch = vi.fn();
-    vi.stubGlobal('fetch', fetch);
-    for (const APP_ENV of ['local', 'prod']) {
-      expect((await app.request(videoPocPath, { headers: auth() }, { ...env, APP_ENV })).status).toBe(404);
-    }
-    expect((await app.request(videoPocPath, {}, { APP_ENV: 'dev' })).status).toBe(404);
-    for (const [method, path] of [['GET', ''], ['POST', ''], ['GET', `/${id}/parts`],
-      ['POST', `/${id}/parts/1`], ['POST', `/${id}/complete`], ['POST', `/${id}/playback`], ['DELETE', `/${id}`]] as const) {
-      const response = await app.request(`${videoPocPath}${path}`, { method }, env);
-      expect(response.status, `${method} ${path}`).toBe(401);
-      expect(response.headers.get('cache-control')).toBe('no-store');
-    }
-    expect(fetch).not.toHaveBeenCalled();
-  });
-
-  it('requires the intended issuer, audience, expiry, remote verification and active admin membership', async () => {
-    const fetch = vi.fn().mockResolvedValueOnce(new Response(null, { status: 401 }))
-      .mockResolvedValueOnce(Response.json({ id: owner })).mockResolvedValueOnce(Response.json([]));
-    vi.stubGlobal('fetch', fetch);
-    for (const claims of [{ iss: 'https://other-project.supabase.co/auth/v1' }, { aud: 'anon' }, { exp: 0 }]) {
-      expect((await app.request(videoPocPath, { headers: auth(claims) }, env)).status).toBe(401);
-    }
-    expect(fetch).not.toHaveBeenCalled();
-    expect((await app.request(videoPocPath, { headers: auth() }, env)).status).toBe(401);
-    expect((await app.request(videoPocPath, { headers: auth() }, env)).status).toBe(403);
-    const membership = fetch.mock.calls[2]?.[0] as URL;
-    expect(membership.searchParams.get('team_id')).toBe(`eq.${team}`);
-    expect(membership.searchParams.get('user_id')).toBe(`eq.${owner}`);
-    expect(membership.searchParams.get('role')).toBe('eq.admin');
-    expect(membership.searchParams.get('teams.active')).toBe('eq.true');
-  });
-
-  it('scopes recording reads to the authorized team and owner before signing', async () => {
-    const fetch = vi.fn().mockResolvedValueOnce(Response.json({ id: owner }))
-      .mockResolvedValueOnce(Response.json([{ user_id: owner }])).mockResolvedValueOnce(Response.json([]));
-    vi.stubGlobal('fetch', fetch);
-    const response = await app.request(`${videoPocPath}/${id}/playback`, { headers: auth(), method: 'POST' }, env);
-    expect(response.status).toBe(404);
-    const lookup = fetch.mock.calls[2]?.[0] as URL;
-    expect(lookup.searchParams.get('team_id')).toBe(`eq.${team}`);
-    expect(lookup.searchParams.get('owner_id')).toBe(`eq.${owner}`);
-    expect(lookup.searchParams.get('id')).toBe(`eq.${id}`);
-    expect(fetch).toHaveBeenCalledTimes(3);
-  });
-
-  it('issues a private uncached playback URL only after verifying the admin and ready row', async () => {
-    const fetch = vi.fn().mockResolvedValueOnce(Response.json({ id: owner }))
-      .mockResolvedValueOnce(Response.json([{ user_id: owner }]))
-      .mockResolvedValueOnce(Response.json([{ ...row, status: 'ready' }]));
-    vi.stubGlobal('fetch', fetch);
-    const response = await app.request(`${videoPocPath}/${id}/playback`, { headers: auth(), method: 'POST' }, env);
-    expect(response.status).toBe(200);
+it('returns 404 for every retired lab operation even with DEV configuration and admin credentials', async () => {
+  const fetch = vi.fn();
+  vi.stubGlobal('fetch', fetch);
+  const base = '/api/v1/video-poc/recordings';
+  for (const [method, path] of [['GET', ''], ['POST', ''], ['GET', `/${id}/parts`],
+    ['POST', `/${id}/parts/1`], ['POST', `/${id}/complete`], ['POST', `/${id}/playback`], ['DELETE', `/${id}`]] as const) {
+    const response = await app.request(base + path, { method, headers: auth() }, env);
+    expect(response.status, `${method} ${path}`).toBe(404);
     expect(response.headers.get('cache-control')).toBe('no-store');
-    const data = await response.json();
-    expect(data.expiresIn).toBe(1800);
-    expect(new URL(data.url).pathname).toBe(`/fixture-bucket/video-poc/${id}.mp4`);
-  });
+    expect(await response.json()).toMatchObject({ error: { code: 'NOT_FOUND' } });
+  }
+  expect(fetch).not.toHaveBeenCalled();
 });
 
 describe('multipart lifecycle', () => {
@@ -209,7 +161,7 @@ describe('multipart lifecycle', () => {
     expect(rejected.db.remove).toHaveBeenCalledWith(starting);
   });
   it('creates a same-object part URL with signed upload id, part number and length, and allows unsigned playback ranges', async () => {
-    const store = new R2VideoStore(videoConfig(env)!, 'fixture-request');
+    const store = new R2VideoStore(r2Config(env)!, 'fixture-request');
     const part = new URL((await store.signPart(id, 'provider/+session', 173, 32)).url);
     expect(part.hostname).toBe(`${env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`);
     expect(part.pathname).toBe(`/fixture-bucket/video-poc/${id}.mp4`);
@@ -228,7 +180,6 @@ describe('multipart lifecycle', () => {
 
   it('finishes a recording larger than the single PUT limit from the verified provider list', async () => {
     const { service, r2, parts } = setup();
-    await expect(service.playback(id)).rejects.toMatchObject({ code: 'NOT_PLAYABLE' });
     await expect(service.partUrl(id, parts.length + 1)).rejects.toMatchObject({ code: 'INVALID_PART' });
     await service.partUrl(id, parts.length);
     expect(r2.signPart).toHaveBeenCalledWith(id, row.upload_id, parts.length, row.size_bytes % partBytes, expect.any(Number));
@@ -237,7 +188,6 @@ describe('multipart lifecycle', () => {
     expect(r2.complete).toHaveBeenCalledWith(id, row.upload_id, parts);
     await service.complete(id);
     expect(r2.complete).toHaveBeenCalledTimes(1);
-    await expect(service.playback(id)).resolves.toMatchObject({ expiresIn: 1800 });
   });
 
   it('offers only size-correct existing parts on resume and blocks an incomplete completion', async () => {
@@ -266,7 +216,6 @@ describe('multipart lifecycle', () => {
     const first = setup({ ...row, status: 'completing' });
     first.r2.head.mockResolvedValueOnce({ bytes: row.size_bytes + 1, type: 'video/mp4' });
     await expect(first.service.complete(id)).rejects.toMatchObject({ code: 'OBJECT_MISMATCH' });
-    await expect(first.service.playback(id)).rejects.toMatchObject({ code: 'RECORDING_NOT_FOUND' });
     expect(first.r2.delete).toHaveBeenCalledWith(id);
     const second = setup({ ...row, status: 'starting', upload_id: null });
     await second.service.delete(id);
@@ -284,7 +233,7 @@ it('reads a single provider part with its modification time and treats only veri
     .mockResolvedValueOnce(new Response('<Error><Code>NoSuchUpload</Code></Error>', { status: 404 }))
     .mockResolvedValueOnce(new Response('<Error><Code>NoSuchBucket</Code></Error>', { status: 404 }));
   vi.stubGlobal('fetch', provider);
-  const store = new R2VideoStore(videoConfig(env)!, 'app-fixture');
+  const store = new R2VideoStore(r2Config(env)!, 'app-fixture');
   expect(await store.parts(id, 'provider-upload', 2)).toEqual([{ number: 2, bytes: 10, etag: '"abc"', modified }]);
   const request = provider.mock.calls[0]?.[0] as Request;
   expect(Object.fromEntries(new URL(request.url).searchParams)).toEqual({

@@ -2,20 +2,17 @@ import { Hono } from 'hono';
 import type { Context } from 'hono';
 import { requestId } from 'hono/request-id';
 import { healthPath } from '../../shared/contracts/health';
-import { videoPocPath } from '../../shared/contracts/video-poc';
 import { accountRoutes } from './accounts/routes';
 import { scheduledMaintenance } from './matches/lifecycle';
 import { matchRoutes } from './matches/routes';
 import { ApiError, exceptionType, sampleSuccess } from './error';
 import { health } from './routes/health';
 import type { AppEnv } from './types';
-import { videoRoutes } from './video-poc/routes';
 
 const app = new Hono<AppEnv>();
 
 function routeName(context: Context<AppEnv>) {
-  return context.req.path.startsWith(videoPocPath) ? videoPocPath
-    : context.req.matchedRoutes.findLast((route) => route.method !== 'ALL')?.path ?? 'unmatched';
+  return context.req.matchedRoutes.findLast((route) => route.method !== 'ALL')?.path ?? 'unmatched';
 }
 
 app.use(requestId({ headerName: '', generator: () => crypto.randomUUID() }));
@@ -36,7 +33,6 @@ app.use(async (context, next) => {
 
 app.get('/', (context) => context.redirect('/app', 302));
 app.get(healthPath, (context) => context.json(health(context.req.header('X-Expected-Revision'), context.env.WORKER_VERSION?.tag)));
-app.route(videoPocPath, videoRoutes);
 app.route('/api/v1', accountRoutes);
 app.route('/api/v1', matchRoutes);
 

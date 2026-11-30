@@ -3,17 +3,15 @@ import { build } from 'esbuild';
 import { Miniflare, Response } from 'miniflare';
 import type { Request } from 'miniflare';
 import { expect, it } from 'vitest';
-import { videoPocPath } from '../../shared/contracts/video-poc';
 
-it.each(['lab', 'match'])('creates a %s multipart upload with the real Workers Request and valid SigV4', async (workflow) => {
-  const lab = workflow === 'lab';
+it('creates a match multipart upload with the real Workers Request and valid SigV4', async () => {
   const team = '8be46735-cf65-4baf-8610-a300114ecf48';
   const owner = '15d1490e-f758-4e1e-bcf2-c2d4fa63bf9d';
   const id = 'a58701af-1f73-44fc-ace0-6d039a5860c3';
   const category = '11223344-4321-4000-8000-123456789abc';
   const match = 'a1122334-4321-4000-8000-123456789abc';
-  const path = lab ? videoPocPath : `/api/v1/teams/${team}/categories/${category}/matches/${match}/recordings`;
-  const objectKey = `${lab ? 'video-poc' : 'recordings'}/${id}.mp4`;
+  const path = `/api/v1/teams/${team}/categories/${category}/matches/${match}/recordings`;
+  const objectKey = `recordings/${id}.mp4`;
   const account = 'a'.repeat(32);
   const supabase = 'https://fixture.supabase.co';
   const key = 'fixture-signing-secret';
@@ -24,7 +22,7 @@ it.each(['lab', 'match'])('creates a %s multipart upload with the real Workers R
   const outbound: [string, string][] = [];
   const bindings = {
     APP_ENV: 'dev', SUPABASE_URL: supabase, SUPABASE_PUBLISHABLE_KEY: 'fixture-publishable',
-    SUPABASE_SERVER_SECRET_KEY: 'fixture-db-secret', VIDEO_POC_TEAM_ID: team,
+    SUPABASE_SERVER_SECRET_KEY: 'fixture-db-secret',
     R2_ACCOUNT_ID: account, R2_BUCKET_NAME: 'fixture-bucket', R2_ACCESS_KEY_ID: 'fixture-key', R2_SECRET_ACCESS_KEY: key,
   };
 
@@ -34,7 +32,6 @@ it.each(['lab', 'match'])('creates a %s multipart upload with the real Workers R
     if (url.origin === supabase) {
       switch (url.pathname) {
         case '/auth/v1/user': return Response.json({ id: owner });
-        case '/rest/v1/team_memberships': return Response.json([{ user_id: owner }]);
         case '/rest/v1/rpc/app_match_upload': {
           const requestData = await request.json() as { p_action: string; p_data: object };
           expect(requestData).toMatchObject({ p_actor: owner, p_team: team, p_category: category, p_match: match, p_recording: id });
@@ -44,11 +41,6 @@ it.each(['lab', 'match'])('creates a %s multipart upload with the real Workers R
           }
           expect(requestData).toMatchObject({ p_action: 'change', p_data: { previous: 'starting', status: 'uploading', upload_id: 'fixture-upload' } });
           return Response.json({ ...reservation, status: 'uploading', busy_until: null, upload_id: 'fixture-upload' });
-        }
-        case '/rest/v1/rpc/video_poc_reserve': return Response.json({ result: 'created', row: reservation });
-        case '/rest/v1/video_poc_recordings': {
-          expect(await request.json()).toMatchObject({ status: 'uploading', upload_id: 'fixture-upload' });
-          return Response.json([{ ...reservation, status: 'uploading', busy_until: null, upload_id: 'fixture-upload' }]);
         }
       }
     }
@@ -90,11 +82,11 @@ it.each(['lab', 'match'])('creates a %s multipart upload with the real Workers R
     const claims = { iss: `${supabase}/auth/v1`, aud: 'authenticated', sub: owner, exp: Math.floor(Date.now() / 1000) + 60 };
     const token = `fixture.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.fixture`;
     const response = await mf.dispatchFetch(`http://localhost${path}`, {
-      method: 'POST', body: JSON.stringify(lab ? metadata : { ...metadata, title: 'First half' }), headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      method: 'POST', body: JSON.stringify({ ...metadata, title: 'First half' }), headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
     });
     expect(response.status, JSON.stringify(outbound)).toBe(200);
     expect(await response.json()).toMatchObject({ id, status: 'uploading' });
-    expect(outbound).toHaveLength(lab ? 5 : 4);
+    expect(outbound).toHaveLength(4);
   } finally {
     await mf.dispose();
   }

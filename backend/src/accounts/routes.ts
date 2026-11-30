@@ -7,7 +7,6 @@ import { ApiError } from '../error';
 import type { AppEnv } from '../types';
 import { AccountsRepository } from './repository';
 import { verifySupabaseUser } from './supabase';
-import { videoConfig } from '../video-poc/config';
 import { internalAddress, passwordLogin } from './password-login';
 
 export function authConfig(context: Context<AppEnv>) {
@@ -54,12 +53,7 @@ accountRoutes.post('/auth/password', limitedBody, async (context) => {
   const trustedIp = context.env.APP_ENV !== 'local' && ip && /^[0-9a-f:.]{1,45}$/i.test(ip) ? ip : undefined;
   return context.json(await passwordLogin(authConfig(context), credentials.username, credentials.password, trustedIp));
 });
-accountRoutes.get('/me', authenticate, async (context) => {
-  const account = await context.get('accounts').me();
-  const configuredTeam = context.env.APP_ENV === 'dev' ? videoConfig(context.env)?.team : undefined;
-  const videoLabTeamId = account.teams.find((team) => team.id === configuredTeam && team.role === 'admin')?.id ?? null;
-  return context.json({ ...account, videoLabTeamId });
-});
+accountRoutes.get('/me', authenticate, async (context) => context.json(await context.get('accounts').me()));
 accountRoutes.patch('/me', authenticate, limitedBody, async (context) => {
   const { displayName } = await input(context, updateProfile);
   await context.get('accounts').updateProfile(displayName);

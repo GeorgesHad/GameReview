@@ -10,7 +10,7 @@ const playerTeam = 'a58701af-1f73-44fc-ace0-6d039a5860c3';
 const general = 'df370e04-e410-4999-86c0-e73c014bbbe2';
 const senior = 'f32ccddc-fb82-4ef4-9c00-24c60d3f066b';
 const user = { id: uid, email: 'member@example.test', aud: 'authenticated' };
-const account = { userId: uid, displayName: 'Test member', username: 'member', videoLabTeamId: adminTeam, teams: [
+const account = { userId: uid, displayName: 'Test member', username: 'member', teams: [
   { id: adminTeam, name: 'Green FC', role: 'admin', categories: [{ id: general, name: 'General' }, { id: senior, name: 'Senior' }] }, { id: playerTeam, name: 'Blue FC', role: 'player', categories: [{ id: general, name: 'General' }] },
   { id: coachTeam, name: 'Orange FC', role: 'coach', categories: [{ id: senior, name: 'Senior' }] },
 ] };
@@ -105,6 +105,7 @@ test('protects routes, persists team and session across reload, and signs out', 
   await signIn(password);
   await expect(page).toHaveURL(/\/app\/members$/);
   await expect(page.getByRole('heading', { name: 'Members' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'DEV video lab' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Create account' })).toBeEnabled();
   await expect(page.getByLabel('Active category')).toHaveCount(0);
   await expect(page.getByRole('combobox', { name: 'Category', exact: true })).toHaveValue('');

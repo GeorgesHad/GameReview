@@ -2,11 +2,10 @@ import { lazy, useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { minimumPasswordLength, password } from '../../../shared/contracts/accounts';
-import type { Account } from '../../../shared/contracts/accounts';
+import type { AccountIdentity } from '../../../shared/contracts/accounts';
 import type { MatchScope } from '../../../shared/contracts/matches';
 import { teamKey, unavailableMatchList } from '../matches/navigation';
 import { MatchWorkspace } from '../matches/MatchWorkspace';
-import { videoLabEnabled } from '../video-poc/config';
 import { appAuth, applicationApi, signOut } from './api';
 import { signInWithUsername } from './username-login';
 import { roles, TeamRoster } from './TeamRoster';
@@ -74,7 +73,7 @@ function Login() {
 }
 
 function Workspace() {
-  const [account, setAccount] = useState<Account | null>(null);
+  const [account, setAccount] = useState<AccountIdentity | null>(null);
   const [error, setError] = useState('');
   const [request, setRequest] = useState(0);
   const [selected, setSelected] = useState(() => window.sessionStorage.getItem(teamKey));
@@ -85,7 +84,7 @@ function Workspace() {
 
   useEffect(() => {
     const controller = new AbortController();
-    applicationApi<Account>('/me', { signal: controller.signal })
+    applicationApi<AccountIdentity>('/me', { signal: controller.signal })
       .then((value) => { if (!controller.signal.aborted) { setAccount(value); setError(''); } })
       .catch((cause: Error) => { if (!controller.signal.aborted) setError(cause.message); });
     return () => controller.abort();
@@ -171,7 +170,6 @@ function Workspace() {
         </div>
         <nav aria-label="Application" className="flex flex-wrap gap-4 border-t border-emerald-100/15 pt-4 text-sm">
           {nav.map(({ path, label }) => <a className="lab-link" href={path} aria-current={currentPage === path ? 'page' : undefined} key={path}>{label}</a>)}
-          {admin && account.videoLabTeamId === team?.id && videoLabEnabled && <a className="lab-link" href="/video-poc">DEV video lab</a>}
         </nav>
       </section>
       {currentPage === '/app/password' ? <><ProfileName name={account.displayName} refreshed={refresh} />{account.username && <PasswordForm username={account.username} />}</>

@@ -33,7 +33,6 @@ export type CategoryDependencies = { players: number; coaches: number; matches: 
 export type Category = { id: string; name: string };
 export type Team = { id: string; name: string; role: Role; categories: Category[] };
 export type AccountIdentity = { userId: string; username: string | null; displayName: string | null; teams: Team[] };
-export type Account = AccountIdentity & { videoLabTeamId: string | null };
 export type PlayerOption = { id: string; displayName: string; username: string | null };
 export type Member = PlayerOption & MemberUpdate & { userId: string; categoryIds: string[]; canResetPassword: boolean };
 export type Page<T> = { members: T[]; next: string | null };

@@ -135,7 +135,7 @@ async function setup(page: Page, origin: string, durationMs = 6000, large = fals
   });
   await page.route('**/api/v1/auth/password', (route) => route.fulfill({ json: { access_token: access, refresh_token: 'fixture-refresh' } }));
   await page.route('**/api/v1/me', (route) => route.fulfill({ json: {
-    userId: user.id, displayName: 'Player', username: 'player', videoLabTeamId: null,
+    userId: user.id, displayName: 'Player', username: 'player',
     teams: [{ id: team, name: 'Green FC', role, categories: [{ id: category, name: 'Senior' }, { id: secondCategory, name: 'Cup side' }] }],
   } }));
   await page.route(`**${root}/**`, async (route) => {

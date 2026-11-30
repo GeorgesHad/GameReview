@@ -1,9 +1,9 @@
 import type { AuthConfig } from '../accounts/supabase';
 import type { AppEnv } from '../types';
-import { r2Config, videoConfig } from '../video-poc/config';
+import { r2Config, legacyLabConfig } from '../video-poc/config';
 import { R2VideoStore } from '../video-poc/r2';
-import { cleanVideoObject, observedProgress, VideoService } from '../video-poc/service';
-import { VideoRepository } from '../video-poc/supabase';
+import { cleanVideoObject, observedProgress } from '../video-poc/service';
+import { LegacyLabRepository } from '../video-poc/supabase';
 import { matchRpc } from './repository';
 
 type AssetJob = {
@@ -65,6 +65,26 @@ export class RecordingMaintenance {
   }
 }
 
+// Drain abandoned uploads from the retired lab using the existing database lease.
+async function expireLegacyLab(id: string, repository: LegacyLabRepository, storage: R2VideoStore) {
+  const row = await repository.claimExpired(id);
+  if (!row) return 'busy';
+  if (row.status === 'uploading' && row.upload_id) {
+    const parts = await storage.parts(row.id, row.upload_id, undefined, true);
+    if (await repository.reconcileExpired(row, observedProgress(row.size_bytes, parts))) return 'resumed';
+  } else if (row.status === 'completing') {
+    const object = await storage.head(row.id);
+    if (object?.bytes === row.size_bytes && object.type === 'video/mp4') {
+      await repository.change(row, { status: 'ready', busy_until: null });
+      return 'recovered';
+    }
+  }
+  const deleting = await repository.change(row, { status: 'deleting' });
+  await cleanVideoObject(storage, row.id, true, deleting.upload_id);
+  await repository.remove(deleting);
+  return 'deleted';
+}
+
 export async function scheduledMaintenance(env: AppEnv['Bindings']) {
   if (env.APP_ENV !== 'dev' && env.APP_ENV !== 'prod') return;
   const requestId = crypto.randomUUID();
@@ -83,12 +103,11 @@ export async function scheduledMaintenance(env: AppEnv['Bindings']) {
         await maintenance.run(id, kind).catch(() => console.warn({ event: 'recording.maintenance', requestId, kind, result: 'database_retry' }));
       }
     }
-    const lab = env.APP_ENV === 'dev' ? videoConfig(env) : null;
+    const lab = env.APP_ENV === 'dev' ? legacyLabConfig(env) : null;
     if (lab) {
-      for (const row of await VideoRepository.expired(lab)) {
-        const repository = new VideoRepository(lab, row.owner_id);
-        const service = new VideoService(repository, new R2VideoStore(lab, requestId), lab.limit);
-        const result = await service.expireLab(row.id, repository);
+      for (const row of await LegacyLabRepository.expired(lab)) {
+        const repository = new LegacyLabRepository(lab, row.owner_id);
+        const result = await expireLegacyLab(row.id, repository, new R2VideoStore(lab, requestId));
         console.info({ event: 'recording.maintenance', requestId, kind: 'dev_lab', result });
       }
     }

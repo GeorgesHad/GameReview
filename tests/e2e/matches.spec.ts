@@ -40,7 +40,7 @@ test('recovers a match upload after reload and appends a previewed CSV without l
     ? route.fulfill({ status: 204, headers: cors }) : route.fulfill({ headers: cors, json: user }));
   await page.route('**/api/v1/auth/password', (route) => route.fulfill({ json: { access_token: token, refresh_token: 'fixture-refresh' } }));
   await page.route('**/api/v1/me', (route) => route.fulfill({ json: {
-    userId: user.id, displayName: 'Coach', username: 'coach', videoLabTeamId: null,
+    userId: user.id, displayName: 'Coach', username: 'coach',
     teams: [{ id: team, name: 'Green FC', role: 'coach', categories: [{ id: category, name: 'General' }] }],
   } }));
   await page.route(`${r2}/**`, async (route) => {

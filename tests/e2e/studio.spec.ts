@@ -30,7 +30,7 @@ async function authFixtures(page: Page, initial: 'admin' | 'coach' | 'player' = 
   });
   await page.route('**/api/v1/auth/password', (route) => route.fulfill({ json: { access_token: token(), refresh_token: 'fixture-studio' } }));
   await page.route('**/api/v1/me', (route) => route.fulfill({ json: {
-    userId: actor.id, displayName: 'Test Coach', username: 'coach', videoLabTeamId: null,
+    userId: actor.id, displayName: 'Test Coach', username: 'coach',
     teams: [{ id: team, name: 'Green FC', role: actor.role, categories: [{ id: category, name: 'Senior' }] }],
   } }));
   const rosterPaths: string[] = [];

@@ -76,8 +76,7 @@ function storage(c: Context<AppEnv>) {
 
 function upload(c: Context<AppEnv>, db: MatchRepository, title?: string, cleanup?: boolean) {
   const cap = capacity(c);
-  return new VideoService(new MatchUploadRepository(db, cap, title, cleanup), storage(c), cap,
-    'The environment storage budget is full. Free space before starting another upload.');
+  return new VideoService(new MatchUploadRepository(db, cap, title, cleanup), storage(c));
 }
 
 function page<T extends { id: string }>(rows: T[]): Page<T> {
@@ -165,7 +164,7 @@ matchRoutes.post(`${recording}/restore`, metadataBody, async (c) => {
   const db = await matchRepository(c);
   const original = await input(c, restoreInput);
   const cap = capacity(c);
-  const service = new VideoService(new MatchUploadRepository(db, cap, '', false, undefined, true), storage(c), cap);
+  const service = new VideoService(new MatchUploadRepository(db, cap, '', false, undefined, true), storage(c));
   // The database copies the source metadata from the stable recording row.
   const result = await service.start({ ...original, id: recordingId(c), durationMs: 0, name: '' });
   console.info({ event: 'recording.restore', requestId: c.get('requestId'), result: result.status });
@@ -183,7 +182,7 @@ matchRoutes.delete(recording, metadataBody, async (c) => {
   const db = await matchRepository(c);
   const { noteCount } = await input(c, confirmRecording);
   const cap = capacity(c);
-  const service = new VideoService(new MatchUploadRepository(db, cap, '', true, noteCount), storage(c), cap);
+  const service = new VideoService(new MatchUploadRepository(db, cap, '', true, noteCount), storage(c));
   await service.delete(recordingId(c));
   return c.body(null, 204);
 });

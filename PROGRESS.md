@@ -3,10 +3,10 @@
 | Phase | Status | Exit criteria |
 | --- | --- | --- |
 | 1. Foundation | Complete for DEV. The owner confirmed the GitHub Actions deployment and live Phase 1 smoke checks passed. | Reproducible CI, the Worker and frontend deployment, and liveness on the DEV origin. |
-| 2. Video proof of concept | Complete for DEV. The owner confirmed private R2 multipart upload, playback, seeking, range playback, recovery and deletion. | Keep Phase 2 regression coverage. The lab retains its own object prefix and shares the environment-wide capacity budget. |
+| 2. Video proof of concept | Complete for DEV. The owner confirmed private R2 multipart upload, playback, seeking, range playback, recovery and deletion. | The lab retired after match upload and playback replaced it. Regression coverage runs against the match workflow. |
 | 3. Database, authentication and team management | Deployed and tested live in DEV by the owner. | Account baseline preserved by Phase 3.1 forward migrations. |
-| 3.1 Organizational structure and permission levels | Deployed and tested live in DEV by the owner. | Category isolation and the private DEV lab are the baseline. |
-| 3.2 Account management and UX | Deployed and tested live in DEV by the owner. | Username sign-in, directory filters, scoped assignment and the private DEV lab. |
+| 3.1 Organizational structure and permission levels | Deployed and tested live in DEV by the owner. | Category isolation and scoped staff authorization. |
+| 3.2 Account management and UX | Deployed and tested live in DEV by the owner. | Username sign-in, directory filters and scoped assignment. |
 | 4. Matches and analysis | Deployed and tested live in DEV by the owner. | Multiple recordings, manual note management, CSV import, publication and player note visibility. |
 | 4.1 Flexible video mapping and bulk note reassignment | Implemented and accepted by the owner for progression. | Automated validation completed. The owner waived a separate manual acceptance cycle. |
 | 5. Player playback and coach refinements | Owner-tested live on DEV. Navigation and player layout follow-up implemented. | Full match and manual/automatic highlights, URL renewal, cross-recording transitions, desktop wheel zoom and drag pan, mobile pinch zoom and touch pan, reset zoom, and speed controls. Keep zoom client-side, open personal notes without media requests, and measure HTTP Range transfer and buffering on large recordings. |
@@ -29,3 +29,5 @@ The Phase 8 membership deletion follow-up lets team admins remove players and re
 Phase 9 needs DEV migrations `20261130006000` and `20261130007000`, plus verification that R2 exposes `Content-Range` to the DEV origin. Local extraction of a 4.76-second note from an 87,696,356-byte synthetic H.264 recording transferred 2,228,224 bytes. An AAC sample transferred 786,432 of 5,445,225 bytes and produced a playable clip with both tracks starting at zero. Live R2 authorization, device memory use, and physical mobile browser behavior remain to be verified. [Phase 9 DEV checklist](README.md#deploy-and-verify-phase-9-on-dev)
 
 Analysis Studio uses the existing DEV deployment, configuration and database schema. Verify a disposable live draft submission and physical-browser playback and fullscreen with representative local recordings. [Studio usage and acceptance](README.md#analysis-studio-for-coaches)
+
+The DEV Video Lab page and endpoints have been removed. Existing lab objects and reservations retain their storage accounting, with scheduled cleanup for expired uploads.

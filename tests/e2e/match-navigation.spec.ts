@@ -17,7 +17,7 @@ for (const role of ['admin', 'coach', 'player'] as const) {
     const token = `${header}.${Buffer.from(JSON.stringify({ sub: user, exp: Date.now() / 1000 + 1800 })).toString('base64url')}.fixture`;
     const details = { id: match, opponent: 'Green Rovers', date: '2026-11-29', status: 'published', deleting: false,
       competition: 'Cup', result: '2–1', venue: 'home', recordings: [] };
-    const account = { userId: user, displayName: 'Member', username: 'member', videoLabTeamId: null, teams: [
+    const account = { userId: user, displayName: 'Member', username: 'member', teams: [
       { id: team, name: 'Green FC', role, categories: [{ id: other, name: 'Juniors' }, { id: category, name: 'Seniors' }] },
     ] };
     const requestScopes: string[] = [];

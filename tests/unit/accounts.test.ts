@@ -45,7 +45,7 @@ describe('protected team API', () => {
     const result = await request('/api/v1/me');
     expect(result.headers.get('cache-control')).toBe('no-store');
     expect(result.headers.get('x-request-id')).toBeTruthy();
-    expect(await result.json()).toEqual({ ...account, videoLabTeamId: null });
+    expect(await result.json()).toEqual(account);
     expect(outbound(fetch, 0)).toMatchObject({ path: '/auth/v1/user', redirect: 'manual' });
     expect(outbound(fetch, 1)).toMatchObject({ path: '/rest/v1/rpc/app_me', body: { p_actor: actor } });
   });

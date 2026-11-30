@@ -1,13 +1,19 @@
 import { partBytes, sizeOfPart } from '../../../shared/contracts/video-poc';
-import type { NewRecording, Recording, VideoLibrary } from '../../../shared/contracts/video-poc';
+import type { NewRecording, Recording } from '../../../shared/contracts/video-poc';
 import { VideoError } from './error';
 import { R2Failure } from './r2-diagnostics';
 import type { R2Object, R2Part, R2VideoStore } from './r2';
-import type { VideoRepository, VideoRow } from './supabase';
+import type { PartProgress, Reservation, VideoRow } from './supabase';
 
-type Repository = Pick<VideoRepository, 'get' | 'reserve' | 'claim' | 'change' | 'remove' | 'partActivity'>
-  & Partial<Pick<VideoRepository, 'list' | 'usage'>>;
-type Storage = Pick<R2VideoStore, 'start' | 'parts' | 'signPart' | 'head' | 'complete' | 'signPlayback' | 'abort' | 'abortUnknown' | 'delete'>;
+type Repository = {
+  get(id: string): Promise<VideoRow | undefined>;
+  reserve(recording: NewRecording): Promise<Reservation>;
+  claim(row: VideoRow, status: 'completing' | 'deleting'): Promise<VideoRow | undefined>;
+  change(row: VideoRow, changes: Partial<Pick<VideoRow, 'status' | 'busy_until' | 'upload_id'>>): Promise<VideoRow>;
+  remove(row: VideoRow): Promise<void>;
+  partActivity(row: VideoRow, sign: boolean, parts: PartProgress[]): Promise<string | undefined>;
+};
+type Storage = Pick<R2VideoStore, 'start' | 'parts' | 'signPart' | 'head' | 'complete' | 'abort' | 'abortUnknown' | 'delete'>;
 
 export async function cleanVideoObject(storage: Pick<Storage, 'abort' | 'abortUnknown' | 'delete' | 'head'>, key: string,
   pending: boolean, providerId: string | null) {
@@ -53,19 +59,13 @@ export function observedProgress(size: number, parts: R2Part[]) {
 }
 
 export class VideoService {
-  constructor(private readonly db: Repository, private readonly storage: Storage, private readonly limit: number, private readonly quotaMessage = 'The DEV storage budget or recording limit is full. Delete test recordings and retry.') {}
-
-  async list(): Promise<VideoLibrary> {
-    if (!this.db.list || !this.db.usage) throw new Error('Video library is unavailable for this repository');
-    const [recordings, usedBytes] = await Promise.all([this.db.list(), this.db.usage()]);
-    return { recordings: recordings.map(metadata), usedBytes, limitBytes: this.limit };
-  }
+  constructor(private readonly db: Repository, private readonly storage: Storage) {}
 
   async start(recording: NewRecording) {
     const reservation = await this.db.reserve(recording);
-    if (reservation.result === 'forbidden') throw new VideoError(403, 'ADMIN_REQUIRED', 'Active DEV admin membership is required.');
+    if (reservation.result === 'forbidden') throw new VideoError(403, 'ADMIN_REQUIRED', 'Staff access to this match is required.');
     if (reservation.result === 'conflict') throw new VideoError(409, 'RECORDING_CONFLICT', 'This upload ID belongs to a different recording.');
-    if (reservation.result === 'quota') throw new VideoError(409, 'QUOTA_EXCEEDED', this.quotaMessage);
+    if (reservation.result === 'quota') throw new VideoError(409, 'QUOTA_EXCEEDED', 'The environment storage budget is full. Free space before starting another upload.');
     if (!('row' in reservation)) throw new Error('Unexpected reservation result');
     if (reservation.result === 'existing') return metadata(reservation.row);
 
@@ -141,12 +141,6 @@ export class VideoService {
     return this.finish(claimed, object);
   }
 
-  async playback(id: string) {
-    const row = await this.requireRow(id);
-    if (row.status !== 'ready') throw new VideoError(409, 'NOT_PLAYABLE', 'Complete the upload before requesting playback.');
-    return this.storage.signPlayback(storageKey(row));
-  }
-
   async delete(id: string) {
     const row = await this.db.get(id);
     if (!row) return;
@@ -159,26 +153,6 @@ export class VideoService {
       throw error;
     }
     await this.db.remove(claimed);
-  }
-
-  async expireLab(id: string, repository: VideoRepository) {
-    const row = await repository.claimExpired(id);
-    if (!row) return 'busy';
-    const key = storageKey(row);
-    if (row.status === 'uploading' && row.upload_id) {
-      const parts = await this.storage.parts(key, row.upload_id, undefined, true);
-      if (await repository.reconcileExpired(row, observedProgress(row.size_bytes, parts))) return 'resumed';
-    } else if (row.status === 'completing') {
-      const object = await this.storage.head(key);
-      if (object?.bytes === row.size_bytes && object.type === 'video/mp4') {
-        await this.finish(row, object);
-        return 'recovered';
-      }
-    }
-    const deleting = await repository.change(row, { status: 'deleting' });
-    await cleanVideoObject(this.storage, key, true, deleting.upload_id);
-    await repository.remove(deleting);
-    return 'deleted';
   }
 
   private async finish(row: VideoRow, object: R2Object | null) {

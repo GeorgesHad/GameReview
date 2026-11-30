@@ -1,6 +1,6 @@
-import { serverHeaders, supabaseFetch, verifySupabaseUser } from '../accounts/supabase';
-import type { NewRecording, RecordingStatus } from '../../../shared/contracts/video-poc';
-import type { VideoConfig } from './config';
+import { serverHeaders, supabaseFetch } from '../accounts/supabase';
+import type { RecordingStatus } from '../../../shared/contracts/video-poc';
+import type { LegacyLabConfig } from './config';
 import { VideoError } from './error';
 
 export type VideoRow = {
@@ -23,19 +23,12 @@ export type Reservation = { result: 'created' | 'existing'; row: VideoRow } | { 
 const rows = 'video_poc_recordings';
 const columns = 'id,filename,size_bytes,duration_ms,sha256,status,expires_at,busy_until,upload_id';
 
-export async function requireDevAdmin(config: VideoConfig, authorization: string | undefined) {
-  const userId = await verifySupabaseUser(config, authorization);
-  const db = new VideoRepository(config, userId);
-  if (!await db.isActiveAdmin()) throw new VideoError(403, 'ADMIN_REQUIRED', 'This account is not an active admin of the configured DEV team.');
-  return db;
-}
-
 const uploadMatch = (row: VideoRow) => row.upload_id === null ? 'is.null' : `eq.${row.upload_id}`;
 
-export class VideoRepository {
-  constructor(private readonly config: VideoConfig, private readonly owner: string) {}
+export class LegacyLabRepository {
+  constructor(private readonly config: LegacyLabConfig, private readonly owner: string) {}
 
-  static async expired(config: VideoConfig) {
+  static async expired(config: LegacyLabConfig) {
     const now = new Date().toISOString();
     const url = new URL(`${config.url}/rest/v1/${rows}`);
     url.search = new URLSearchParams({
@@ -46,38 +39,6 @@ export class VideoRepository {
     const response = await supabaseFetch(url, { headers: serverHeaders(config.secretKey) });
     if (!response.ok) throw new VideoError(502, 'VIDEO_DATABASE_FAILED', 'Could not check expired test uploads.');
     return await response.json() as { id: string; owner_id: string }[];
-  }
-
-  async isActiveAdmin() {
-    const memberships = await this.request<{ user_id: string }[]>('team_memberships', {
-      select: 'user_id,teams!inner(id)', team_id: `eq.${this.config.team}`, user_id: `eq.${this.owner}`,
-      active: 'eq.true', role: 'eq.admin', 'teams.active': 'eq.true', limit: '1',
-    });
-    return memberships.length === 1;
-  }
-
-  list() {
-    return this.request<VideoRow[]>(rows, { ...this.filters(), select: columns, order: 'created_at.desc', limit: '20' });
-  }
-
-  usage() {
-    return this.request<number>('rpc/video_poc_usage', {}, 'POST', {});
-  }
-
-  async get(id: string) {
-    const found = await this.request<VideoRow[]>(rows, { ...this.filters(id), select: columns });
-    return found[0];
-  }
-
-  reserve(recording: NewRecording) {
-    return this.request<Reservation>('rpc/video_poc_reserve', {}, 'POST', {
-      p_id: recording.id, p_team: this.config.team, p_owner: this.owner, p_filename: recording.name,
-      p_size: recording.size, p_duration: recording.durationMs, p_sha256: recording.sha256, p_cap: this.config.limit,
-    });
-  }
-
-  async partActivity(row: VideoRow, sign: boolean, parts: PartProgress[]) {
-    return (await this.recordActivity(row.id, sign ? 'sign' : 'progress', parts, null, row.upload_id))?.expires_at;
   }
 
   claimExpired(id: string) {
@@ -94,14 +55,6 @@ export class VideoRepository {
     });
   }
 
-  async claim(row: VideoRow, status: 'completing' | 'deleting') {
-    const claim = await this.request<VideoRow[]>(rows, {
-      ...this.filters(row.id), status: `eq.${row.status}`, upload_id: uploadMatch(row),
-      or: `(busy_until.is.null,busy_until.lte.${new Date().toISOString()})`, select: columns,
-    }, 'PATCH', { status, busy_until: new Date(Date.now() + 180_000).toISOString() });
-    return claim[0];
-  }
-
   async change(row: VideoRow, changes: Partial<Pick<VideoRow, 'status' | 'busy_until' | 'upload_id'>>) {
     const result = await this.request<VideoRow[]>(rows, { ...this.lockFilters(row), select: columns }, 'PATCH', changes);
     if (!result[0]) throw new VideoError(409, 'RECORDING_BUSY', 'The recording changed. Refresh the list and try again.');
@@ -112,8 +65,8 @@ export class VideoRepository {
     await this.request<VideoRow[]>(rows, this.lockFilters(row), 'DELETE');
   }
 
-  private filters(id?: string): Record<string, string> {
-    return { team_id: `eq.${this.config.team}`, owner_id: `eq.${this.owner}`, ...(id ? { id: `eq.${id}` } : {}) };
+  private filters(id: string) {
+    return { team_id: `eq.${this.config.team}`, owner_id: `eq.${this.owner}`, id: `eq.${id}` };
   }
 
   private lockFilters(row: VideoRow) {

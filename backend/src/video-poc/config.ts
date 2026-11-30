@@ -25,7 +25,7 @@ export function r2Config(env: VideoBindings) {
   return { account, bucket, accessKeyId, secretAccessKey };
 }
 
-export function videoConfig(env: VideoBindings) {
+export function legacyLabConfig(env: VideoBindings) {
   const { SUPABASE_URL: url, SUPABASE_PUBLISHABLE_KEY: publishableKey, SUPABASE_SERVER_SECRET_KEY: secretKey, VIDEO_POC_TEAM_ID: team } = env;
   const r2 = r2Config(env);
   const limit = storageLimit(env, 'dev');
@@ -35,4 +35,4 @@ export function videoConfig(env: VideoBindings) {
 }
 
 export type R2Config = NonNullable<ReturnType<typeof r2Config>>;
-export type VideoConfig = NonNullable<ReturnType<typeof videoConfig>>;
+export type LegacyLabConfig = NonNullable<ReturnType<typeof legacyLabConfig>>;
