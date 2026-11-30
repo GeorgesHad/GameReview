@@ -8,6 +8,7 @@ const root = document.getElementById('root');
 if (!root) throw new Error('Application mount point is missing.');
 const path = window.location.pathname.replace(/\/$/, '');
 if (!path) window.location.replace('/app');
+if (path === '/app/directory') window.location.replace('/app/members');
 const appPath = /^\/app(?:\/(?:password|members|directory|categories|matches\/[^/]+))?$/.test(path);
 const Application = applicationEnabled && appPath ? lazy(() => import('./application/Application')) : null;
 const VideoLab = videoLabEnabled && path === '/video-poc'

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
-import { createMember, linkMember, minimumPasswordLength, resetPassword, updateMember, updateProfile } from '../../../shared/contracts/accounts';
+import { changeMemberCategories, createMember, linkMember, minimumPasswordLength, resetPassword, updateMember, updateProfile } from '../../../shared/contracts/accounts';
 import type { Category, Member, Role, RosterPage, Team } from '../../../shared/contracts/accounts';
 import { applicationApi } from './api';
 import { BulkPlayers } from './BulkPlayers';
@@ -8,175 +8,212 @@ import { PlayerPicker } from './PlayerPicker';
 
 const field = (data: FormData, name: string) => String(data.get(name) ?? '');
 export const roles: Record<Role, string> = { player: 'Player', coach: 'Coach', admin: 'Admin' };
-type Action = 'create' | 'link' | 'edit' | 'reset' | 'remove' | 'delete-member' | 'assign';
-type Form = { action: 'create' | 'link' } | { action: 'edit' | 'reset' | 'remove' | 'delete-member' | 'assign'; member: Member };
+type Form = { action: 'create' | 'link' } | { action: 'edit' | 'reset' | 'delete' | 'assign'; member: Member };
+const actions = { create: 'Create account', link: 'Link approved account', edit: 'Save member', reset: 'Confirm password reset',
+  assign: 'Save category assignments', delete: 'Confirm removal from team' };
 
-export function TeamRoster({ team, category, activeCategoryId, userId }: { team: Team; category?: Category; activeCategoryId?: string | undefined; userId: string }) {
-  const [page, setPage] = useState<RosterPage | null>(null);
-  const [generation, setGeneration] = useState(0);
+export function TeamRoster({ team, userId }: { team: Team; userId: string }) {
   const [filters, setFilters] = useState('');
+  const [page, setPage] = useState<RosterPage>();
+  const [revision, setRevision] = useState(0);
+  const [form, setForm] = useState<Form>();
   const [bulk, setBulk] = useState(false);
-  const [picker, setPicker] = useState(false);
-  const [form, setForm] = useState<Form | null>(null);
-  const [working, setWorking] = useState(false);
+  const [picker, setPicker] = useState<string>();
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [busy, setBusy] = useState(false);
   const admin = team.role === 'admin';
   const teamPath = `/teams/${team.id}`;
-  const base = category ? `${teamPath}/categories/${category.id}/members` : `${teamPath}/members`;
-  const member = form && 'member' in form ? form.member : undefined;
-  const removalRole = member?.role === 'coach' ? 'coach' : 'player';
+  const base = `${teamPath}/members`;
+  const categoryFilter = new URLSearchParams(filters).get('category');
+  const defaultCategory = team.categories.find((category) => category.id === categoryFilter)?.id ?? team.categories[0]?.id;
 
   useEffect(() => {
     const controller = new AbortController();
-    applicationApi<RosterPage>(filters ? `${base}?${filters}` : base, { signal: controller.signal })
-      .then((next) => { if (!controller.signal.aborted) setPage(next); })
-      .catch((cause: Error) => { if (!controller.signal.aborted) setError(cause.message); });
+    void applicationApi<RosterPage>(`${base}?${filters}`, { signal: controller.signal }).then((result) => {
+      if (!controller.signal.aborted) setPage(result);
+    }).catch((cause: Error) => { if (!controller.signal.aborted) setError(cause.message); });
     return () => controller.abort();
-  }, [base, filters, generation]);
+  }, [base, filters, revision]);
 
-  function prepare(next: Form) {
-    setPicker(false); setForm(next); setError(''); setNotice('');
+  function prepare(value: Form) {
+    setError(''); setNotice(''); setForm(value); setPicker(undefined);
   }
 
-  async function save(event: FormEvent<HTMLFormElement>, action: Action) {
-    event.preventDefault();
-    const element = event.currentTarget;
-    const data = new FormData(element);
-    const displayName = field(data, 'displayName');
-    const parsed = action === 'create' ? createMember.safeParse({ displayName, username: field(data, 'username'), password: field(data, 'password'), role: field(data, 'role') })
-      : action === 'link' ? linkMember.safeParse({ displayName, userId: field(data, 'userId').trim() })
-      : action === 'edit' ? category ? updateProfile.safeParse({ displayName })
-        : updateMember.safeParse({ displayName, role: field(data, 'role'), active: data.has('active') })
-      : action === 'reset' ? resetPassword.safeParse({ password: field(data, 'password') }) : null;
-    const target = action === 'assign' ? team.categories.find((item) => item.id === field(data, 'categoryId')) : undefined;
-    if ((parsed && !parsed.success) || (action === 'assign' && (!target || !member))) {
-      setError('Check the fields. Use a username of 3–48 letters, digits, underscores or hyphens, starting with a letter or digit. Passwords need at least six characters and at most 72 UTF‑8 bytes.'); return;
-    }
-    const path = target ? `${teamPath}/categories/${target.id}/members/link` : action === 'link' ? `${base}/link`
-      : member ? `${base}/${member.id}${action === 'reset' ? '/reset-password' : ''}` : base;
-    const body = target && member ? { displayName: member.displayName, userId: member.userId } : parsed?.data;
+  function complete(message: string) {
+    setForm(undefined); setPicker(undefined); setNotice(message);
+    setRevision((value) => value + 1);
+  }
 
-    setWorking(true); setError(''); setNotice('');
+  async function more() {
+    if (!page?.next) return;
+    setBusy(true);
+    setError('');
+    const query = new URLSearchParams(filters);
+    query.set('after', page.next);
     try {
-      await applicationApi(path, { method: action === 'remove' || action === 'delete-member' ? 'DELETE' : action === 'edit' ? 'PATCH' : 'POST', ...(body ? { body: JSON.stringify(body) } : {}) });
-      setForm(null);
-      if (action === 'delete-member') {
-        setPage((current) => current && { ...current, members: current.members.filter(({ id }) => id !== member?.id) });
+      const result = await applicationApi<RosterPage>(`${base}?${query}`);
+      setPage({ members: [...page.members, ...result.members], next: result.next });
+    } catch (cause) { setError((cause as Error).message); }
+    finally { setBusy(false); }
+  }
+
+  async function save(event: FormEvent<HTMLFormElement>, current: Form) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    const displayName = field(data, 'displayName');
+    const categoryId = field(data, 'categoryId');
+    const roster = `${teamPath}/categories/${categoryId}/members`;
+    const member = 'member' in current ? current.member : undefined;
+    const memberPath = `${base}/${member?.id ?? ''}`;
+    const scopedMember = `${roster}/${member?.id ?? ''}`;
+    let request: { path: string; method: string; body?: object };
+    switch (current.action) {
+      case 'create': request = { path: roster, method: 'POST', body: createMember.parse({
+        displayName, username: field(data, 'username'), password: field(data, 'password'), role: admin ? field(data, 'role') : 'player',
+      }) }; break;
+      case 'link': request = { path: `${roster}/link`, method: 'POST', body: linkMember.parse({ displayName, userId: field(data, 'userId').trim() }) }; break;
+      case 'edit': request = { path: admin ? memberPath : scopedMember, method: 'PATCH', body: admin
+        ? updateMember.parse({ displayName, role: field(data, 'role'), active: data.has('active') })
+        : updateProfile.parse({ displayName }) }; break;
+      case 'reset': request = { path: `${admin ? memberPath : scopedMember}/reset-password`, method: 'POST',
+        body: resetPassword.parse({ password: field(data, 'password') }) }; break;
+      case 'delete': request = { path: memberPath, method: 'DELETE' }; break;
+      case 'assign': {
+        const selected = data.getAll('assignments').map(String);
+        const add = selected.filter((id) => !current.member.categoryIds.includes(id));
+        const remove = current.member.categoryIds.filter((id) => !selected.includes(id));
+        if (!add.length && !remove.length) { setForm(undefined); return; }
+        request = { path: `${memberPath}/category-assignments`, method: 'PATCH', body: changeMemberCategories.parse({ add, remove }) };
+        break;
       }
-      setGeneration((previous) => previous + 1);
-      setNotice(action === 'reset' ? 'Password reset. Share the new password privately.'
-        : action === 'delete-member' ? `${member?.displayName} was removed from ${team.name}.` : 'Roster saved.');
+    }
+    setBusy(true); setError(''); setNotice('');
+    try {
+      await applicationApi(request.path, { method: request.method, ...(request.body && { body: JSON.stringify(request.body) }) });
+      if (current.action === 'delete') setPage((value) => value && { ...value, members: value.members.filter((entry) => entry.id !== member?.id) });
+      complete(current.action === 'delete' ? `${member?.displayName} was removed from ${team.name}.`
+        : current.action === 'reset' ? 'Password reset. Share the new password privately.' : 'Members updated.');
     } catch (cause) { setError((cause as Error).message); }
     finally {
-      const passwordInput = element.elements.namedItem('password');
-      if (passwordInput instanceof HTMLInputElement) passwordInput.value = '';
-      setWorking(false);
+      const password = event.target instanceof HTMLFormElement && event.target.elements.namedItem('password');
+      if (password instanceof HTMLInputElement) password.value = '';
+      setBusy(false);
     }
   }
 
-  async function loadMore() {
-    if (!page?.next || working) return;
-    setWorking(true); setError('');
-    try {
-      const params = new URLSearchParams(filters);
-      params.set('after', page.next);
-      const next = await applicationApi<RosterPage>(`${base}?${params}`);
-      setPage({ members: [...page.members, ...next.members], next: next.next });
-    } catch (cause) { setError((cause as Error).message); }
-    finally { setWorking(false); }
-  }
+  return <section className="lab-panel space-y-4" aria-labelledby="roster-title">
+    <h2 id="roster-title" className="text-xl font-semibold">Members</h2>
+    {!!team.categories.length && <div className="flex flex-wrap gap-2">
+      <button className="lab-button lab-primary" disabled={busy} onClick={() => prepare({ action: 'create' })}>Create account</button>
+      <button className="lab-button" disabled={busy} onClick={() => { setPicker(defaultCategory); setForm(undefined); }}>Add existing player</button>
+      <button className="lab-button" disabled={busy} onClick={() => setBulk(!bulk)}>Bulk add players</button>
+      {admin && <button className="lab-button" disabled={busy} onClick={() => prepare({ action: 'link' })}>Link approved account</button>}
+    </div>}
+    <form className="flex flex-wrap items-end gap-3" onSubmit={(event) => {
+      event.preventDefault();
+      const query = new URLSearchParams();
+      new FormData(event.currentTarget).forEach((value, key) => { if (String(value).trim()) query.set(key, String(value).trim()); });
+      if (query.toString() === filters) return;
+      setPage(undefined); setFilters(query.toString()); setError('');
+    }}>
+      <label className="lab-label">Search members<input className="lab-input" name="q" placeholder="Name or username" maxLength={120} /></label>
+      <label className="lab-label">Category<select className="lab-input" name="category">
+        <option value="">All categories</option>{admin && <option value="unassigned">Unassigned</option>}
+        {team.categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}
+      </select></label>
+      <label className="lab-label">Role<select className="lab-input" name="role">
+        <option value="">All roles</option>{Object.entries(roles).map(([role, label]) => <option key={role} value={role}>{label}</option>)}
+      </select></label>
+      {admin && <label className="lab-label">Status<select className="lab-input" name="status"><option value="">Any status</option>
+        <option value="active">Active</option><option value="inactive">Inactive</option></select></label>}
+      <button className="lab-button" disabled={busy}>Apply filters</button>
+    </form>
+    {bulk && <BulkPlayers team={team.id} categories={team.categories} current={team.categories.find(({ id }) => id === categoryFilter)?.id}
+      close={() => setBulk(false)} finished={() => setRevision((value) => value + 1)} />}
+    {picker && <div className="space-y-2">
+      <CategorySelect categories={team.categories} value={picker} change={setPicker} label="Assignment category" />
+      <PlayerPicker key={picker} base={`${teamPath}/categories/${picker}/members`} close={() => setPicker(undefined)}
+        assigned={() => complete('Player added to the category.')} />
+    </div>}
+    {form && <MemberForm key={`${form.action}-${'member' in form ? form.member.id : ''}`} team={team}
+      form={form} admin={admin} busy={busy} defaultCategory={defaultCategory} close={() => setForm(undefined)}
+      save={(event) => void save(event, form).catch(() => setError('Check the form fields. Passwords need at least six characters.'))} />}
+    {error && <p className="lab-error" role="alert">{error}</p>}
+    {notice && <p role="status">{notice}</p>}
+    {!page && !error && <p role="status">Loading members…</p>}
+    {!!page && !page.members.length && <p>No members match these filters.</p>}
+    <ul className="divide-y divide-emerald-100/15">{page?.members.map((member) => {
+      const assigned = team.categories.filter(({ id }) => member.categoryIds.includes(id)).map(({ name }) => name);
+      const manage = member.userId !== userId && (admin || member.role === 'player');
+      return <li key={member.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+        <div className="min-w-0"><h3 className="break-words font-semibold">{member.displayName}</h3>
+          <p className="text-sm text-[#b9c7bc]">{member.username && `@${member.username} · `}{roles[member.role]} · {!member.active && 'Inactive · '}
+            {member.role === 'admin' && member.active ? 'All categories' : assigned.join(', ') || 'Unassigned'}</p></div>
+        {manage && <details className="space-y-2">
+          <summary className="lab-link cursor-pointer" aria-label={`Manage ${member.displayName}`}>Manage</summary>
+          <div className="flex flex-wrap gap-2">
+            <button className="lab-button" disabled={busy} onClick={() => prepare({ action: 'edit', member })}>Edit details</button>
+            {member.canResetPassword && <button className="lab-button" disabled={busy} onClick={() => prepare({ action: 'reset', member })}>Reset password</button>}
+            {member.active && member.role !== 'admin' && !!team.categories.length && <button className="lab-button" disabled={busy}
+              onClick={() => prepare({ action: 'assign', member })}>Manage categories</button>}
+            {admin && member.role !== 'admin' && <button className="lab-button note-danger" disabled={busy}
+              aria-label={`Delete ${member.role} ${member.displayName}`} onClick={() => prepare({ action: 'delete', member })}>Remove from team</button>}
+          </div>
+        </details>}
+      </li>;
+    })}</ul>
+    {page?.next && <button className="lab-button" disabled={busy} onClick={() => void more()}>Load more</button>}
+  </section>;
+}
 
-  function searchDirectory(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const params = new URLSearchParams();
-    new FormData(event.currentTarget).forEach((value, key) => { if (typeof value === 'string' && value.trim()) params.set(key, value.trim()); });
-    if (params.toString() === filters) return;
-    setPage(null); setForm(null); setError(''); setFilters(params.toString());
-  }
+function CategorySelect({ categories, value, change, label = 'Category' }: {
+  categories: Category[]; value?: string | undefined; change?: (id: string) => void; label?: string;
+}) {
+  const options = categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>);
+  return <label className="lab-label">{label}{change
+    ? <select className="lab-input" value={value} onChange={(event) => change(event.target.value)}>{options}</select>
+    : <select className="lab-input" name="categoryId" required defaultValue={value}>{options}</select>}</label>;
+}
 
-  const actionLabel: Record<Action, string> = { create: 'Create account', link: 'Link or assign user', edit: 'Save membership', reset: 'Confirm password reset', remove: 'Confirm category removal', 'delete-member': `Confirm ${removalRole} deletion`, assign: 'Assign category' };
-  return (
-    <section className="lab-panel space-y-4" aria-labelledby="roster-title">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 id="roster-title" className="text-xl font-semibold">{category ? 'Category roster' : 'Team directory'}</h2>
-        {category && page && <div className="flex flex-wrap gap-2">
-          <button className="lab-button lab-primary" disabled={working} onClick={() => prepare({ action: 'create' })}>Create account</button>
-          <button className="lab-button" disabled={working} onClick={() => { setForm(null); setPicker(true); setError(''); setNotice(''); }}>Add existing player</button>
-          {admin && <button className="lab-button" disabled={working} onClick={() => prepare({ action: 'link' })}>Link approved account</button>}
-        </div>}
-      </div>
-      {!category && <form className="flex flex-wrap items-end gap-3" onSubmit={searchDirectory}>
-        <label className="lab-label">Search directory<input className="lab-input" name="q" placeholder="Name or username" maxLength={120} /></label>
-        <label className="lab-label">Role<select className="lab-input" name="role"><option value="">All roles</option>
-          {Object.entries(roles).map(([role, label]) => <option key={role} value={role}>{label}</option>)}
-        </select></label>
-        <label className="lab-label">Category<select className="lab-input" name="category"><option value="">All categories</option>
-          {team.categories.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
-        </select></label>
-        <label className="lab-label">Status<select className="lab-input" name="status"><option value="">Any status</option><option value="active">Active</option><option value="inactive">Inactive</option></select></label>
-        <button className="lab-button" disabled={working}>Apply filters</button>
-      </form>}
-      {team.categories.length > 0 && !bulk && <button type="button" className="lab-button" onClick={() => { setForm(null); setPicker(false); setBulk(true); }}>Bulk add players</button>}
-      {bulk && <BulkPlayers team={team.id} categories={team.categories} current={category?.id ?? activeCategoryId}
-        close={() => setBulk(false)} finished={() => setGeneration((value) => value + 1)} />}
-      {picker && category && <PlayerPicker base={base} close={() => setPicker(false)} assigned={() => {
-        setPicker(false); setGeneration((value) => value + 1); setNotice('Player added to the category.');
-      }} />}
-      {form && (
-        <form className="space-y-3 rounded-xl border border-emerald-100/20 p-4" key={`${form.action}-${member?.id ?? ''}`} onSubmit={(event) => void save(event, form.action)}>
-          {member && <h3 className="font-semibold">{member.displayName}</h3>}
-          {form.action === 'create' || form.action === 'link' || form.action === 'edit' ? (
-            <label className="lab-label">{form.action === 'link' ? 'Display name for a new team membership' : 'Display name'}<input className="lab-input" name="displayName" defaultValue={member?.displayName} required maxLength={120} /></label>
-          ) : null}
-          {form.action === 'create' && <>
-            <label className="lab-label">Username<input className="lab-input" name="username" autoCapitalize="none" spellCheck={false} minLength={3} maxLength={48} required /></label>
-            <label className="lab-label">Initial password<input className="lab-input" type="password" name="password" autoComplete="new-password" minLength={minimumPasswordLength} required /></label>
-            {admin ? <label className="lab-label">Team role<select className="lab-input" name="role"><option value="player">Player</option><option value="coach">Coach</option></select></label>
-              : <input type="hidden" name="role" value="player" />}
-          </>}
-          {form.action === 'link' && <label className="lab-label">Supabase user ID<input className="lab-input" name="userId" required /></label>}
-          {form.action === 'edit' && !category && <>
-            <label className="lab-label">Team role<select className="lab-input" name="role" defaultValue={form.member.role}>
-              {Object.entries(roles).filter(([role]) => form.member.role === 'coach' || role === 'coach' || role === form.member.role)
-                .map(([role, label]) => <option key={role} value={role}>{label}</option>)}
-            </select></label>
-            <label className="flex items-center gap-2"><input type="checkbox" name="active" defaultChecked={form.member.active} /> Active team membership</label>
-          </>}
-          {form.action === 'assign' && <label className="lab-label">Category<select className="lab-input" name="categoryId" required>
-            {team.categories.filter((item) => !form.member.categoryIds.includes(item.id)).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-          </select></label>}
-          {form.action === 'reset' && <label className="lab-label">New password<input className="lab-input" name="password" type="password" minLength={minimumPasswordLength} autoComplete="new-password" required /></label>}
-          {form.action === 'remove' && <p>Remove access to {category?.name}?</p>}
-          {form.action === 'delete-member' && <p>Remove this {removalRole} from {team.name} and all its categories? Their login, other teams, and past notes are kept.</p>}
-          <div className="flex flex-wrap gap-2"><button className={`lab-button ${form.action === 'delete-member' ? 'note-danger' : 'lab-primary'}`} disabled={working}>{actionLabel[form.action]}</button>
-            <button type="button" className="lab-button" disabled={working} onClick={() => setForm(null)}>Cancel</button></div>
-        </form>
-      )}
-      {error && <p role="alert" className="lab-error">{error}</p>}
-      {notice && <p role="status" className="text-sm text-[#c3f27d]">{notice}</p>}
-      {!page && !error && <p role="status">Loading members…</p>}
-      {page?.members.length === 0 && !category && <p>No directory members match.</p>}
-      {page && <ul className="divide-y divide-emerald-100/15">
-        {page.members.map((item) => {
-          const manageable = item.userId !== userId && (category ? item.role === 'player' || (admin && item.role === 'coach') : admin);
-          const assigned = team.categories.filter((entry) => item.categoryIds.includes(entry.id)).map((entry) => entry.name);
-          return <li key={item.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
-            <div className="min-w-0"><h3 className="break-words font-semibold">{item.displayName}</h3>
-              <p className="text-sm text-[#b9c7bc]">{item.username && `@${item.username} · `}{roles[item.role]} · {!item.active && 'Inactive · '}{item.active && item.role === 'admin' ? 'All categories' : assigned.join(', ') || 'Unassigned'}</p></div>
-            {manageable && <div className="flex flex-wrap gap-2">
-              <button className="lab-button" disabled={working} aria-label={`Edit ${item.displayName}`} onClick={() => prepare({ member: item, action: 'edit' })}>Edit</button>
-              {!category && item.role !== 'admin' && <button className="lab-button note-danger" disabled={working}
-                aria-label={`Delete ${item.role} ${item.displayName}`} onClick={() => prepare({ member: item, action: 'delete-member' })}>Delete {item.role}</button>}
-              {item.canResetPassword && <button className="lab-button" disabled={working} onClick={() => prepare({ member: item, action: 'reset' })}>Reset password</button>}
-              {category ? <button className="lab-button" disabled={working} onClick={() => prepare({ member: item, action: 'remove' })}>Remove from category</button>
-                : item.active && item.role !== 'admin' && team.categories.some((entry) => !item.categoryIds.includes(entry.id))
-                  && <button className="lab-button" disabled={working} onClick={() => prepare({ member: item, action: 'assign' })}>Assign category</button>}
-            </div>}
-          </li>;
-        })}
-      </ul>}
-      {page?.next && <button className="lab-button" disabled={working} onClick={() => void loadMore()}>Load more</button>}
-    </section>
-  );
+function MemberForm({ team, form, admin, busy, defaultCategory, close, save }: {
+  team: Team; form: Form; admin: boolean; busy: boolean; defaultCategory: string | undefined;
+  close: () => void; save: (event: FormEvent<HTMLFormElement>) => void;
+}) {
+  const member = 'member' in form ? form.member : undefined;
+  const assigned = team.categories.filter((category) => member?.categoryIds.includes(category.id));
+  return <form className="space-y-3 rounded-lg border border-white/20 p-4" onSubmit={save}>
+    {member && <h3 className="font-semibold">{member.displayName}</h3>}
+    {(form.action === 'create' || form.action === 'link') && <CategorySelect categories={team.categories} value={defaultCategory} label="Assign to category" />}
+    {!admin && (form.action === 'edit' || form.action === 'reset') && <CategorySelect categories={assigned} label="Category scope" />}
+    {(form.action === 'create' || form.action === 'link' || form.action === 'edit') &&
+      <label className="lab-label">Display name<input className="lab-input" name="displayName" defaultValue={member?.displayName} maxLength={120} required /></label>}
+    {form.action === 'create' && <>
+      <label className="lab-label">Username<input className="lab-input" name="username" autoCapitalize="none" required minLength={3} maxLength={48} /></label>
+      {admin && <label className="lab-label">Team role<select className="lab-input" name="role"><option value="player">Player</option><option value="coach">Coach</option></select></label>}
+    </>}
+    {(form.action === 'create' || form.action === 'reset') && <label className="lab-label">
+      {form.action === 'create' ? 'Initial password' : 'New password'}<input className="lab-input" name="password" type="password"
+        autoComplete="new-password" minLength={minimumPasswordLength} required /></label>}
+    {form.action === 'link' && <label className="lab-label">Supabase user ID<input className="lab-input" name="userId" required /></label>}
+    {form.action === 'edit' && admin && <>
+      <label className="lab-label">Team role<select className="lab-input" name="role" defaultValue={form.member.role}>
+        {Object.entries(roles).filter(([role]) => form.member.role === 'coach' || role === 'coach' || role === form.member.role)
+          .map(([role, label]) => <option key={role} value={role}>{label}</option>)}
+      </select></label>
+      <label><input type="checkbox" name="active" defaultChecked={form.member.active} /> Active team membership</label>
+    </>}
+    {form.action === 'assign' && <fieldset className="flex flex-wrap gap-3">
+      <legend>Category assignments</legend>
+      <p className="w-full">Select categories to add access. Clear a category to remove access to it.</p>
+      {team.categories.map((category) => <label key={category.id} className="flex gap-2">
+        <input type="checkbox" name="assignments" value={category.id} defaultChecked={form.member.categoryIds.includes(category.id)} />{category.name}
+      </label>)}
+    </fieldset>}
+    {form.action === 'delete' && <p>Remove this {form.member.role} from {team.name} and all its categories? Their login, other teams, and past notes are kept.</p>}
+    <div className="flex flex-wrap gap-2">
+      <button className={`lab-button ${form.action === 'delete' ? 'note-danger' : 'lab-primary'}`} disabled={busy}>{actions[form.action]}</button>
+      <button type="button" className="lab-button" disabled={busy} onClick={close}>Cancel</button>
+    </div>
+  </form>;
 }

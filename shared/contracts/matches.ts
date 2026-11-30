@@ -25,6 +25,12 @@ const selectedNotes = z.array(entityId).check(z.minLength(1), z.maxLength(maxRec
   z.refine((ids) => new Set(ids.map((id) => id.toLowerCase())).size === ids.length));
 export const noteRecordingInput = z.strictObject({ recording: entityId, notes: selectedNotes });
 export const deleteNotesInput = z.strictObject({ notes: selectedNotes, confirm: z.literal(true) });
+export const publication = z.enum(['draft', 'published']);
+export const viewingFilter = z.enum(['viewed', 'unviewed', 'none', 'partial', 'all']);
+export const publishNotesInput = z.union([
+  z.strictObject({ notes: selectedNotes }),
+  z.strictObject({ all: z.literal(true), confirm: z.literal(true) }),
+]);
 export const noteInput = z.strictObject({
   recording: entityId,
   startMs: z.int().check(z.minimum(0), z.maximum(86_400_000)),
@@ -32,13 +38,14 @@ export const noteInput = z.strictObject({
   audience: z.enum(['assigned', 'category']),
   players: z.array(entityId),
   text: text(4000),
+  publication: z.optional(publication),
 });
 const recordingMapping = z.strictObject({ reference: text(maxCsvBytes), recording: entityId });
 export const csvPreviewInput = z.strictObject({
   csv: z.string().check(z.minLength(1), z.maxLength(maxCsvBytes)),
   mappings: z.optional(z.array(recordingMapping).check(z.maxLength(maxImportRows))),
 });
-export const csvImportInput = z.strictObject({ ...csvPreviewInput.shape, importId: entityId });
+export const csvImportInput = z.strictObject({ ...csvPreviewInput.shape, importId: entityId, publication: z.optional(publication) });
 
 export type MatchScope = { teamId: string; categoryId: string };
 export type MatchMetadata = z.infer<typeof matchInput>;
@@ -55,7 +62,14 @@ export type MatchRecording = Omit<Recording, 'status'> & {
 export type MatchDetail = MatchSummary & { recordings: MatchRecording[]; storage?: StorageTotals };
 export type Player = { id: string; name: string; username: string | null };
 export type NoteInput = z.infer<typeof noteInput>;
-export type Note = Omit<NoteInput, 'players'> & { id: string; players: Pick<Player, 'id' | 'name'>[] };
+export type Note = Omit<NoteInput, 'players'> & {
+  id: string; players: Pick<Player, 'id' | 'name'>[];
+  creator?: string | null; createdAt?: string; publisher?: string | null; publishedAt?: string | null;
+  viewedAt?: string | null; viewing?: { viewed: number; total: number; personal: boolean | null } | null;
+};
+export type NoteViewingSummary = { id: string; name: string; viewed: number; total: number };
+export type NoteRecipient = { id: string; name: string; viewedAt: string | null };
+export type NoteClipGrant = { url: string; expiresIn: number; size: number; startMs: number; endMs: number; asset: string };
 export type RecordingMapping = z.infer<typeof recordingMapping>;
 export type NoteRecordingResult = { moved: number } | { conflicts: { id: string; endMs: number }[]; durationMs: number };
 export type ImportRow = {

@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import { timestamp } from '../../../shared/contracts/matches';
 import type { MatchRecording, Note } from '../../../shared/contracts/matches';
 import type { SignedVideoUrl } from '../../../shared/contracts/video-poc';
@@ -11,15 +12,18 @@ const speeds = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
 const stamp = (seconds: number) => timestamp(Math.floor(Math.max(0, seconds)) * 1000);
 type Choice = { clip: Clip; noteId?: string; automatic?: boolean };
 
-export function VideoPlayer({ path, recordings, notes = [], mode, initialRecording, close }: {
+export function VideoPlayer({ path, recordings, notes = [], mode, initialRecording, initialNote, visibleNotes, onNoteOpened, clipAction, close }: {
   path: string; recordings: MatchRecording[]; notes?: Note[]; mode: 'full' | 'highlights' | 'preview';
-  initialRecording?: string | undefined; close?: () => void;
+  initialRecording?: string | undefined; initialNote?: Note; visibleNotes?: Note[];
+  onNoteOpened?: (note: Note) => void; clipAction?: (note: Note) => ReactNode; close?: () => void;
 }) {
   const video = useRef<HTMLVideoElement>(null);
   const container = useRef<HTMLElement>(null);
   const session = useRef<PlaybackSession | null>(null);
   const current = useRef<Choice | undefined>(undefined);
-  const [choice, setChoice] = useState<Choice | undefined>(() => initialRecording ? { clip: { recording: initialRecording, start: 0 } } : undefined);
+  const [choice, setChoice] = useState<Choice | undefined>(() => initialNote
+    ? { clip: { recording: initialNote.recording, start: initialNote.startMs / 1000, end: initialNote.endMs / 1000 } }
+    : initialRecording ? { clip: { recording: initialRecording, start: 0 } } : undefined);
   const [player, setPlayer] = useState(initialPlayer);
   const [speed, setSpeed] = useState(1);
   const [volume, setVolume] = useState(1);
@@ -43,12 +47,13 @@ export function VideoPlayer({ path, recordings, notes = [], mode, initialRecordi
   }, []);
 
   const chooseNote = useCallback((note: Note, automatic = false) => {
+    onNoteOpened?.(note);
     const highlight = mode === 'highlights';
     choose({
       clip: { recording: note.recording, start: note.startMs / 1000, ...(highlight && { end: note.endMs / 1000 }) },
       noteId: note.id, automatic,
     }, highlight || !current.current || !!session.current?.wantsPlayback);
-  }, [choose, mode]);
+  }, [choose, mode, onNoteOpened]);
 
   const finished = useEffectEvent(() => {
     const selected = current.current;
@@ -71,13 +76,14 @@ export function VideoPlayer({ path, recordings, notes = [], mode, initialRecordi
       applicationApi<SignedVideoUrl>(`${path}/recordings/${encodeURIComponent(recording)}/playback`, { method: 'POST', signal }),
     setPlayer, () => finished());
     session.current = playback;
-    if (initialRecording) {
-      const start = { clip: { recording: initialRecording, start: 0 } };
+    if (initialNote || initialRecording) {
+      const start = { clip: initialNote ? { recording: initialNote.recording, start: initialNote.startMs / 1000, end: initialNote.endMs / 1000 }
+        : { recording: initialRecording!, start: 0 } };
       current.current = start;
       playback.open(start.clip, mode !== 'preview');
     }
     return () => { session.current = null; playback.close(); };
-  }, [path, mode, initialRecording]);
+  }, [path, mode, initialRecording, initialNote]);
 
   useEffect(() => {
     const change = () => setFullscreen(document.fullscreenElement === container.current);
@@ -236,12 +242,13 @@ export function VideoPlayer({ path, recordings, notes = [], mode, initialRecordi
         </div>}
       </VideoViewport>
     </section>
-    {mode !== 'preview' && <ReviewNotes notes={notes} recordings={recordings} selected={choice?.noteId} select={chooseNote} />}
+    {mode !== 'preview' && <ReviewNotes notes={visibleNotes ?? notes} recordings={recordings} selected={choice?.noteId}
+      select={chooseNote} {...(clipAction && { clipAction })} />}
   </>;
 }
 
-const ReviewNotes = memo(function ReviewNotes({ notes, recordings, selected, select }: {
-  notes: Note[]; recordings: MatchRecording[]; selected: string | undefined; select: (note: Note) => void;
+const ReviewNotes = memo(function ReviewNotes({ notes, recordings, selected, select, clipAction }: {
+  notes: Note[]; recordings: MatchRecording[]; selected: string | undefined; select: (note: Note) => void; clipAction?: (note: Note) => ReactNode;
 }) {
   const titles = new Map(recordings.map((recording) => [recording.id, recording.title]));
   return <section className="lab-panel space-y-3">
@@ -250,8 +257,10 @@ const ReviewNotes = memo(function ReviewNotes({ notes, recordings, selected, sel
       <button className="review-note" aria-current={selected === note.id ? 'true' : undefined} onClick={() => select(note)}>
         <span className="block font-semibold">{index + 1}. {titles.get(note.recording)} · {timestamp(note.startMs)} – {timestamp(note.endMs)}</span>
         <span className="block text-sm text-[#b9c7bc]">{note.audience === 'category' ? 'All players' : 'For you'}</span>
+        {clipAction && <span className="block text-xs text-[#b9c7bc]">{note.viewedAt ? 'Viewed' : 'Unviewed'}{note.publisher && ` · ${note.publisher}`}</span>}
         <span className="block whitespace-pre-wrap">{note.text}</span>
       </button>
+      {clipAction?.(note)}
     </li>)}</ol> : <p>There are no notes for you in this match.</p>}
   </section>;
 });

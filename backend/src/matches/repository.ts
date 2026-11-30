@@ -23,6 +23,7 @@ const errors: Record<string, string> = {
   RECORDING_NOT_FOUND: 'This recording was not found in the match.',
   RECORDING_NOTES_CHANGED: 'The number of associated notes changed. Refresh the match and confirm deletion again.',
   RECORDING_ORDER_CHANGED: 'The recordings changed. Refresh the match and try again.',
+  NOTE_PUBLICATION_INVALID: 'Before publishing, choose an available recording and verify all assigned players still belong to this category.',
   NOTE_NOT_FOUND: 'This note was not found in the match.',
   IMPORT_ID_REUSED: 'This import was already confirmed with a different CSV or recording mapping. Preview this CSV again.',
 };
@@ -60,6 +61,14 @@ export class MatchRepository {
 
   analysis<T>(action: string, data: object = {}) {
     return this.rpc<T>('app_match_analysis', { ...this.scope, p_action: action, p_data: data });
+  }
+
+  publishNotes(notes: string[] | null) {
+    return this.rpc<{ published: number }>('app_publish_match_notes', { ...this.scope, p_ids: notes });
+  }
+
+  playerNote<T>(note: string, viewed: boolean) {
+    return this.rpc<T>('app_player_note_action', { ...this.scope, p_note: note, p_view: viewed });
   }
 
   deleteNotes(notes: string[]) {

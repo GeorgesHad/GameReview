@@ -411,3 +411,12 @@ Remaining implementation checks: current provider limits, supported presigned mu
 - Redirect `/` to `/app`. Keep public health minimal and use comparison against a known deploy tag in CI.
 - Use shared, immersive fullscreen for coach and player playback. Overlay a collapsible toolbar, persistent time and exit access while preserving seek, zoom, pan, highlights and the current video transport.
 - Use the shared inactivity and lease policy for new, restored and DEV lab multipart uploads. Keep the existing Worker dashboard variable as the single live cap.
+
+## 21. Phase 9 member management, collaborative analysis and note downloads
+
+This phase updates the earlier viewing-tracking and physical-clip scope for predefined published notes only.
+
+- Use one Members screen for authorized staff with name, username, role and category filters. Keep full-team access and unassigned results admin-only. Preserve category-scoped management, existing account protections and the restricted player picker. Team admins may remove players and regular coaches. Admin memberships remain protected.
+- Start manual and CSV notes as drafts unless staff choose immediate publication. Keep existing notes published and retain their IDs, recording links and assignments. Preserve distinct original creator and publishing staff identities where known. Allow authorized staff collaboration and transactional individual, selected or explicitly confirmed all-draft publication. Keep the parent match lifecycle independent.
+- Store a player's first open of one accessible published note. Preserve it across edits, category assignment changes and restoration. Exclude drafts from player results and viewing counts. Staff can filter across note text, recording, player, publication and personal or aggregate viewing status, and inspect current recipient totals. The app does not collect duration, completion, seeking or other playback telemetry.
+- Allow a player to prepare a standalone MP4 of a published note on their device using authorized direct R2 ranges. Copy compatible encoded samples with bounded resource use and disclose meaningful keyframe adjustments. Keep custom full-match clip selection and server-side clip processing out of scope.

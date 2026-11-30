@@ -49,8 +49,9 @@ export class AccountsRepository {
   }
 
   directory(team: string, query: { q?: string | undefined; role?: Role | undefined; category?: string | undefined; status?: 'active' | 'inactive' | undefined; after?: string | undefined }) {
-    return this.rpc<Member[]>('app_team_directory', {
-      p_team: team, p_search: query.q ?? '', p_role: query.role ?? null, p_category: query.category ?? null,
+    return this.rpc<Member[]>('app_members_directory', {
+      p_team: team, p_search: query.q ?? '', p_role: query.role ?? null, p_category: query.category === 'unassigned' ? null : query.category ?? null,
+      p_unassigned: query.category === 'unassigned',
       p_active: query.status === undefined ? null : query.status === 'active', p_after: query.after ?? null,
     });
   }
@@ -98,6 +99,10 @@ export class AccountsRepository {
   updateMember(team: string, id: string, member: MemberUpdate) {
     return this.rpc('app_update_team_member', { p_team: team, p_member: id, p_name: member.displayName,
       p_role: member.role, p_active: member.active });
+  }
+
+  changeMemberCategories(team: string, member: string, add: string[], remove: string[]) {
+    return this.rpc('app_change_member_categories', { p_team: team, p_member: member, p_add: add, p_remove: remove });
   }
 
   removeTeamMember(team: string, id: string) {

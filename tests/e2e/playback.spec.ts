@@ -28,6 +28,7 @@ async function rangeServer(file: string, throttle: boolean) {
     requests.push({ start, ranged: !!range, path });
     active.set(path, (active.get(path) ?? 0) + 1);
     response.writeHead(range ? 206 : 200, {
+      'Access-Control-Allow-Origin': 'http://127.0.0.1:4173', 'Access-Control-Expose-Headers': 'Content-Range',
       'Accept-Ranges': 'bytes', 'Content-Type': 'video/mp4', 'Cache-Control': 'private, no-store',
       'Content-Length': end - start + 1, ...(range && { 'Content-Range': `bytes ${start}-${end}/${size}` }),
     });
@@ -60,7 +61,57 @@ async function rangeServer(file: string, throttle: boolean) {
   };
 }
 
-async function setup(page: Page, origin: string, durationMs = 6000, large = false, role: 'player' | 'coach' = 'player') {
+test('downloads a standalone note clip directly over bounded ranges and tracks only opened notes', async ({ page }) => {
+  const largeFile = process.env.PLAYBACK_RANGE_MP4;
+  const media = await rangeServer(largeFile ?? 'tests/fixtures/note-clip-avc-aac.mp4', false);
+  try {
+    const bounds = largeFile ? { startMs: 170500, endMs: 175260 } : { startMs: 4700, endMs: 5600 };
+    await setup(page, media.origin, largeFile ? 240_000 : 6000, !!largeFile, 'player', bounds);
+    const viewed: string[] = [];
+    await page.route(`**${base}/${match}/notes/*/viewed`, (route) => {
+      viewed.push(new URL(route.request().url()).pathname.split('/').at(-2)!);
+      return route.fulfill({ json: { viewedAt: '2026-11-30T12:00:00Z' } });
+    });
+    await page.route(`**${base}/${match}/notes/*/clip`, (route) => route.fulfill({ json: {
+      url: `${media.origin}/${first}.mp4`, asset: first, expiresIn: 1800, size: media.size,
+      ...bounds,
+    } }));
+    expect(viewed).toEqual([]);
+    const note = page.locator('.review-note').filter({ hasText: 'Watch the space' });
+    await page.getByRole('button', { name: 'Download clip for Watch the space' }).click();
+    await expect(page.getByText(/Clip ready.*Starts .* seconds early/)).toBeVisible();
+    expect(viewed).toEqual([]);
+    expect(media.requests.every((request) => request.ranged)).toBe(true);
+    if (largeFile) {
+      expect(media.transferred()).toBeLessThan(media.size / 10);
+      expect(media.requests.some((request) => request.start > media.size / 2)).toBe(true);
+      console.info(`Clip extraction ranged ${media.transferred()} of ${media.size} bytes in ${media.requests.length} requests`);
+    }
+    const link = page.getByRole('link', { name: 'Save MP4' });
+    const blobUrl = await link.getAttribute('href');
+    const duration = await page.evaluate(async (url) => {
+      const video = document.createElement('video');
+      video.src = url!;
+      try {
+        await video.play();
+        return video.duration;
+      } finally { video.pause(); video.removeAttribute('src'); video.load(); }
+    }, blobUrl);
+    expect(duration).toBeCloseTo(largeFile ? 5.3 : 1.6, 1);
+    const downloading = page.waitForEvent('download');
+    await link.click();
+    expect((await downloading).suggestedFilename()).toBe(`Green-Rovers-note-${bounds.startMs}ms.mp4`);
+    await page.getByLabel('Viewing status').selectOption('unviewed');
+    await note.click();
+    await expect(page.getByRole('heading', { name: 'My notes (2)' })).toBeVisible();
+    expect(viewed).toEqual(['note-1']);
+    await page.getByLabel('Viewing status').selectOption('viewed');
+    await expect(page.getByRole('heading', { name: 'My notes (1)' })).toBeVisible();
+    await expect(note.getByText('Viewed', { exact: true })).toBeVisible();
+  } finally { await media.close(); }
+});
+
+async function setup(page: Page, origin: string, durationMs = 6000, large = false, role: 'player' | 'coach' = 'player', noteBounds?: { startMs: number; endMs: number }) {
   const jwtHeader = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
   const access = `${jwtHeader}.${Buffer.from(JSON.stringify({ sub: user.id, exp: Date.now() / 1000 + 1800 })).toString('base64url')}.fixture`;
   const signed: string[] = [];
@@ -74,7 +125,7 @@ async function setup(page: Page, origin: string, durationMs = 6000, large = fals
   const notes = [
     { id: 'note-3', startMs: 1000, endMs: 1600, recording: second, audience: 'category', text: 'Press together' },
     { id: 'note-2', startMs: large ? 220_000 : 2300, endMs: large ? 221_000 : 2900, recording: first, audience: 'assigned', text: 'Late run' },
-    { id: 'note-1', startMs: large ? 65_000 : 1000, endMs: large ? 66_000 : 1600, recording: first, audience: 'assigned', text: 'Watch the space' },
+    { id: 'note-1', startMs: large ? 65_000 : 1000, endMs: large ? 66_000 : 1600, recording: first, audience: 'assigned', text: 'Watch the space', ...noteBounds },
   ];
 
   await page.route(`${auth}/**`, (route) => {
@@ -96,6 +147,7 @@ async function setup(page: Page, origin: string, durationMs = 6000, large = fals
     if (url.pathname === `${base}/${match}/notes`) {
       return route.fulfill({ json: url.searchParams.has('after') ? { items: notes.slice(1), next: null } : { items: notes.slice(0, 1), next: 'note-3' } });
     }
+    if (url.pathname.endsWith('/viewed')) return route.fulfill({ json: { viewedAt: '2026-11-30T12:00:00Z' } });
     if (url.pathname === `${base}/${match}/players`) return route.fulfill({ json: [] });
     const playback = /\/recordings\/([^/]+)\/playback$/.exec(url.pathname)?.[1];
     if (playback) {
@@ -124,7 +176,7 @@ test('plays manual and automatic highlights, advances full match video, and supp
     await expect(video).not.toHaveAttribute('src');
     expect(signed).toEqual([]);
     expect(media.requests).toEqual([]);
-    const note = (text: string) => page.getByRole('button', { name: new RegExp(text) });
+    const note = (text: string) => page.locator('.review-note').filter({ hasText: text });
     await expect(page.getByRole('listitem').first()).toContainText('Watch the space');
     await expect(note('Press together')).toContainText('All players');
 
@@ -136,6 +188,7 @@ test('plays manual and automatic highlights, advances full match video, and supp
     await expect.poll(() => media.active(`/${first}.mp4`)).toBe(0);
     const mediaBefore = media.requests.length;
     if (isMobile) {
+      await viewport.scrollIntoViewIfNeeded();
       const box = (await viewport.boundingBox())!;
       const cdp = await page.context().newCDPSession(page);
       const y = box.y + box.height / 2;
@@ -196,7 +249,7 @@ for (const role of ['player', 'coach'] as const) {
     try {
       await setup(page, media.origin, 6000, false, role);
       if (role === 'coach') await page.getByRole('button', { name: 'Preview video' }).first().click();
-      else await page.getByRole('button', { name: /Late run/ }).click();
+      else await page.locator('.review-note').filter({ hasText: 'Late run' }).click();
       await expect(page.getByLabel('Video position')).toBeEnabled();
       const card = page.locator('.video-player');
       const viewport = page.getByLabel('Video viewport');
@@ -242,7 +295,7 @@ test('uses real HTTP ranges when jumping to separate highlights', async ({ page 
     const video = page.locator('video');
     for (const [label, start, end] of [['Late run', large ? 220 : 2.3, large ? 221 : 2.9],
       ['Watch the space', large ? 65 : 1, large ? 66 : 1.6]] as const) {
-      await page.getByRole('button', { name: new RegExp(label) }).click();
+      await page.locator('.review-note').filter({ hasText: label }).click();
       await expect.poll(() => video.evaluate((item) => (item as HTMLVideoElement).currentTime)).toBeGreaterThanOrEqual(start - 0.05);
       await expect.poll(() => video.evaluate((item, boundary) => (item as HTMLVideoElement).paused && Math.abs((item as HTMLVideoElement).currentTime - boundary) < 0.15, end)).toBe(true);
     }
@@ -258,7 +311,7 @@ test('uses real HTTP ranges when jumping to separate highlights', async ({ page 
       await expect.poll(() => media.active(`/${first}.mp4`)).toBeGreaterThan(0);
       const originalRequests = media.requests.filter(({ path }) => path === `/${first}.mp4`).length;
       await page.getByRole('button', { name: 'Watch my highlights' }).click();
-      await page.getByRole('button', { name: /Press together/ }).click();
+      await page.locator('.review-note').filter({ hasText: 'Press together' }).click();
       await expect(video).toHaveAttribute('src', new RegExp(second));
       await expect.poll(() => media.active(`/${first}.mp4`)).toBe(0);
       expect(media.requests.filter(({ path }) => path === `/${first}.mp4`)).toHaveLength(originalRequests);

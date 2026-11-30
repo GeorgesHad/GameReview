@@ -159,7 +159,7 @@ describe('username and directory cases', () => {
     const fetch = provider(verified(), Response.json([]), verified(), rejected('ROSTER_SCOPE_REQUIRED'));
     const result = await request(`/api/v1/teams/${team}/members?q=SAM&role=coach&category=${category}&status=inactive`);
     expect(result.status).toBe(200);
-    expect(outbound(fetch, 1)).toMatchObject({ path: '/rest/v1/rpc/app_team_directory', body: {
+    expect(outbound(fetch, 1)).toMatchObject({ path: '/rest/v1/rpc/app_members_directory', body: {
       p_actor: actor, p_team: team, p_search: 'SAM', p_role: 'coach', p_category: category, p_active: false,
     } });
     expect((await request(`${base}/existing-player`, 'POST', { memberId: member })).status).toBe(403);

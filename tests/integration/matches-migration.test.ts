@@ -14,6 +14,7 @@ const [admin, coach, first, second, outsider, team, otherTeam, category, otherCa
 const sha256 = 'a'.repeat(64);
 const metadata = { opponent: 'Rovers', date: '2026-11-29', competition: null, result: null, venue: 'home' };
 const migrationDirs = ['migrations', 'dev-only/migrations'];
+let legacy: { note: string; recording: string; createdAt: string; match: string };
 
 async function sql<T = unknown>(query: string, ...params: unknown[]) {
   return (await db.query<{ value: T }>(query, params)).rows[0]!.value;
@@ -25,7 +26,8 @@ beforeAll(async () => {
     const root = new URL(`../../supabase/${dir}/`, import.meta.url);
     return (await readdir(root)).map((file) => ({ file, url: new URL(file, root) }));
   }))).flat().sort((a, b) => a.file.localeCompare(b.file));
-  for (const migration of migrations) await db.exec(await readFile(migration.url, 'utf8'));
+  const phase9 = '20261130006000';
+  for (const migration of migrations.filter(({ file }) => file < phase9)) await db.exec(await readFile(migration.url, 'utf8'));
   await db.query('insert into auth.users (id,email) select u, u::text || \'@example.test\' from unnest($1::uuid[]) u',
     [[admin, coach, first, second, outsider]]);
   await db.query('insert into profiles(user_id,display_name) select u, n from unnest($1::uuid[], $2::text[]) as a(u,n)',
@@ -38,6 +40,16 @@ beforeAll(async () => {
     [category, otherCategory, awayCategory, team, otherTeam]);
   await db.query('insert into category_memberships(team_id,category_id,membership_id) values ($1,$2,$4),($1,$2,$5),($1,$2,$6),($1,$3,$6),($7,$8,$9)',
     [team, category, otherCategory, coachM, firstM, secondM, otherTeam, awayCategory, outsiderM]);
+  const match = await makeMatch();
+  const recording = id(990);
+  await readyRecording(match, recording, 5000, 'Legacy recording');
+  const { id: note } = await analysis<{ id: string }>(coach, match, 'save', {
+    recording, startMs: 100, endMs: 200, audience: 'assigned', players: [firstM], text: 'Legacy note',
+  });
+  const createdAt = await sql<string>('select to_jsonb(created_at) as value from notes where id=$1', note);
+  await matches(coach, match, 'publish');
+  legacy = { match, note, recording, createdAt };
+  for (const migration of migrations.filter(({ file }) => file >= phase9)) await db.exec(await readFile(migration.url, 'utf8'));
 }, 25_000);
 afterAll(() => db.close());
 
@@ -62,6 +74,51 @@ async function available(match: string, recording: string, row: Upload, provider
   expect(await uploads(match, recording, 'claim', { ...state(completing), status: 'deleting' })).toBeNull();
   return uploads<Upload>(match, recording, 'change', { ...state(completing), status: 'ready' });
 }
+
+it('preserves legacy note publication, assignments, timestamps and IDs through migration', async () => {
+  const { match, note, recording, createdAt } = legacy;
+  expect(await analysis(coach, match, 'list')).toMatchObject([{ id: note, recording, startMs: 100, endMs: 200,
+    text: 'Legacy note', publication: 'published', creator: null, publisher: null, publishedAt: null, createdAt,
+    players: [{ id: firstM }], viewing: { viewed: 0, total: 1 } }]);
+  expect(await analysis(first, match, 'list')).toMatchObject([{ id: note, publication: 'published' }]);
+  expect(await analysis(second, match, 'list')).toEqual([]);
+  await db.query('delete from note_assignments where note_id=$1', [note]);
+  await db.query('delete from notes where id=$1', [note]);
+  await db.query('delete from upload_sessions where asset_id in (select id from recording_assets where recording_id=$1)', [recording]);
+  await db.query('delete from recording_assets where recording_id=$1', [recording]);
+  await db.query('delete from recordings where id=$1', [recording]);
+  await db.query('delete from matches where id=$1', [match]);
+});
+
+it('scopes Members search and atomically manages multiple category assignments', async () => {
+  const youth = id(989);
+  await db.query("insert into categories(id,team_id,name) values ($1,$2,'Youth')", [youth, team]);
+  const directory = (actor: string, search: string, scope: string | null = null, unassigned = false) =>
+    sql('select app_members_directory($1,$2,$3,\'player\',$4,null,null,$5) as value', actor, team, search, scope, unassigned);
+  const change = (actor: string, target: string, add: string[], remove: string[] = []) =>
+    sql('select app_change_member_categories($1,$2,$3,$4,$5) as value', actor, team, target, add, remove);
+  try {
+    expect(await directory(admin, 'second')).toMatchObject([{ id: secondM, categoryIds: [category, otherCategory] }]);
+    expect(await directory(coach, 'second')).toMatchObject([{ id: secondM, categoryIds: [category] }]);
+    expect(await directory(coach, 'Outside')).toEqual([]);
+    await expect(directory(coach, '', otherCategory)).rejects.toMatchObject({ message: 'ROSTER_SCOPE_REQUIRED' });
+    await expect(directory(coach, '', null, true)).rejects.toMatchObject({ message: 'ROSTER_SCOPE_REQUIRED' });
+    await expect(directory(first, '')).rejects.toMatchObject({ message: 'ROSTER_SCOPE_REQUIRED' });
+    await expect(change(coach, firstM, [youth], [category])).rejects.toMatchObject({ message: 'ROSTER_SCOPE_REQUIRED' });
+    expect(await directory(admin, 'first')).toMatchObject([{ id: firstM, categoryIds: [category] }]);
+    await change(admin, firstM, [otherCategory, youth], [category]);
+    expect(await directory(coach, 'first')).toEqual([]);
+    expect(await directory(admin, 'first', youth)).toMatchObject([{ id: firstM, categoryIds: [otherCategory, youth] }]);
+    await change(admin, firstM, [], [otherCategory, youth]);
+    expect(await directory(admin, '', null, true)).toMatchObject([{ id: firstM, categoryIds: [], active: true }]);
+    await expect(change(coach, adminM, [category])).rejects.toMatchObject({ message: 'COACH_MANAGEMENT_REQUIRED' });
+    await expect(change(admin, outsiderM, [category])).rejects.toMatchObject({ message: 'MEMBER_NOT_FOUND' });
+  } finally {
+    await change(admin, firstM, [category]);
+    await db.query('delete from category_memberships where category_id=$1 or (category_id=$2 and membership_id=$3)', [youth, otherCategory, firstM]);
+    await db.query('delete from categories where id=$1', [youth]);
+  }
+});
 
 it('scopes CRUD to allowed categories and roles', async () => {
   const match = await makeMatch();
@@ -144,7 +201,7 @@ it('validates CSV again, commits atomically, deduplicates retries and scopes not
     { audience: 'category', players: [] },
   ] });
   await db.query('update category_memberships set active = false where category_id = $1 and membership_id = $2', [category, secondM]);
-  const batch = { rows, importId: id(41), sha256 };
+  const batch = { rows, importId: id(41), sha256, publication: 'published' };
   expect(await analysis(coach, match, 'import', batch)).toMatchObject({ valid: false });
   expect(await analysis(coach, match, 'list')).toEqual([]);
   await db.query('update category_memberships set active = true where category_id = $1 and membership_id = $2', [category, secondM]);
@@ -156,8 +213,8 @@ it('validates CSV again, commits atomically, deduplicates retries and scopes not
   const input = { recording: rec, startMs: 2000, endMs: 3000, audience: 'assigned', players: [firstM], text: 'Private channel' };
   expect(await analysis(coach, match, 'save', { ...input, players: [outsiderM] })).toMatchObject({ errors: [expect.stringContaining('active player')] });
   expect(await analysis(coach, match, 'save', { ...input, endMs: 9000 })).toMatchObject({ errors: [expect.stringContaining('duration')] });
-  const note = await analysis<{ id: string }>(coach, match, 'save', input);
-  expect(await analysis(first, match, 'list', { at: 2500 })).toEqual(expect.arrayContaining([{ ...input, id: note.id, players: [] }]));
+  const note = await analysis<{ id: string }>(coach, match, 'save', { ...input, publication: 'published' });
+  expect(await analysis(first, match, 'list', { at: 2500 })).toEqual(expect.arrayContaining([expect.objectContaining({ ...input, id: note.id, players: [], publication: 'published' })]));
   expect(await analysis<{ id: string }[]>(second, match, 'list')).toHaveLength(2);
   await expect(analysis(first, match, 'save', input)).rejects.toMatchObject({ message: 'MATCH_SCOPE_REQUIRED' });
   await expect(analysis(outsider, match, 'list')).rejects.toMatchObject({ message: 'MATCH_SCOPE_REQUIRED' });
@@ -261,6 +318,8 @@ ${stable},00:00:00,00:00:01,ALL,Existing stable key`;
       expect(await analysis(coach, match, 'list')).toEqual([]);
     }
     expect(await (await request('import', { csv, importId, mappings })).json()).toEqual({ imported: 5, replayed: false });
+    expect(await analysis(coach, match, 'list', { publication: 'draft' })).toHaveLength(5);
+    expect((await request('import', { csv, importId, mappings, publication: 'published' })).status).toBe(409);
     expect(await (await request('import', { csv, importId, mappings: [...mappings].reverse() })).json()).toEqual({ imported: 5, replayed: true });
     expect((await request('import', { csv, importId, mappings: [...mappings, override] })).status).toBe(409);
     const notes = await analysis<Note[]>(coach, match, 'list');
@@ -284,8 +343,8 @@ it('atomically moves notes while preserving timelines, historical assignments an
   await readyRecording(otherMatch, foreign, 6000, 'Other match');
   const assigned = { recording: source, startMs: 1000, endMs: 3000, audience: 'assigned', players: [firstM, secondM], text: 'Personal feedback' };
   const shared = { recording: source, startMs: 200, endMs: 500, audience: 'category', players: [], text: 'Team feedback' };
-  const a = await analysis<{ id: string }>(coach, match, 'save', assigned);
-  const b = await analysis<{ id: string }>(coach, match, 'save', shared);
+  const a = await analysis<{ id: string }>(coach, match, 'save', { ...assigned, publication: 'published' });
+  const b = await analysis<{ id: string }>(coach, match, 'save', { ...shared, publication: 'published' });
   const c = await analysis<{ id: string }>(coach, otherMatch, 'save', { ...shared, recording: foreign });
   await matches(coach, match, 'publish');
   await db.query('update category_memberships set active = false where category_id = $1 and membership_id = $2', [category, secondM]);
@@ -303,7 +362,9 @@ it('atomically moves notes while preserving timelines, historical assignments an
 
   expect(await move(next)).toEqual({ moved: 2 });
   expect(await analysis(coach, match, 'list', { recording: next })).toEqual(before.map((note) => ({ ...note, recording: next })));
-  expect(await analysis(first, match, 'list')).toEqual(before.map((note) => ({ ...note, recording: next, players: [] })));
+  expect(await analysis(first, match, 'list')).toEqual(before.map((note) => expect.objectContaining({
+    id: note.id, publication: 'published', recording: next, players: [], publisher: 'Coach', viewedAt: null,
+  })));
   await expect(analysis(second, match, 'list')).rejects.toMatchObject({ message: 'MATCH_SCOPE_REQUIRED' });
   expect(await move(next)).toEqual({ moved: 0 });
 
@@ -318,6 +379,64 @@ it('atomically moves notes while preserving timelines, historical assignments an
   finally { await db.exec('reset role'); }
 });
 
+it('collaborates on drafts, publishes atomically and records only first views for eligible recipients', async () => {
+  const match = await makeMatch();
+  const recording = id(920);
+  await readyRecording(match, recording, 5000, 'Collaboration');
+  const input = { recording, startMs: 100, endMs: 1500, audience: 'assigned', players: [firstM], text: 'Watch the press' };
+  const { id: assigned } = await analysis<{ id: string }>(coach, match, 'save', input);
+  const { id: categoryNote } = await analysis<{ id: string }>(coach, match, 'save', { ...input, startMs: 200, audience: 'category', players: [], text: 'Category press' });
+  const publish = (ids: string[] | null, actor = admin) =>
+    sql('select app_publish_match_notes($1,$2,$3,$4,$5) as value', actor, team, category, match, ids);
+  const playerAction = (actor: string, note: string, view = true) =>
+    sql('select app_player_note_action($1,$2,$3,$4,$5,$6) as value', actor, team, category, match, note, view);
+  await analysis(admin, match, 'save', { ...input, id: assigned, text: 'Review the press' });
+  expect(await analysis(admin, match, 'list', { publication: 'draft', player: firstM, q: 'press', recording })).toMatchObject([
+    { id: assigned, publication: 'draft', creator: 'Coach', publisher: null, viewing: null },
+    { id: categoryNote, publication: 'draft' },
+  ]);
+  expect(await analysis(admin, match, 'list', { publication: 'draft', viewing: 'none' })).toEqual([]);
+  await expect(publish([assigned], first)).rejects.toMatchObject({ message: 'MATCH_SCOPE_REQUIRED' });
+  await expect(publish([assigned, id(999)])).rejects.toMatchObject({ message: 'NOTE_NOT_FOUND' });
+  expect(await analysis(admin, match, 'list', { publication: 'published' })).toEqual([]);
+  await db.query('update category_memberships set active=false where category_id=$1 and membership_id=$2', [category, firstM]);
+  await expect(publish([assigned, categoryNote])).rejects.toMatchObject({ message: 'NOTE_PUBLICATION_INVALID' });
+  expect(await analysis(admin, match, 'list', { publication: 'published' })).toEqual([]);
+  await db.query('update category_memberships set active=true where category_id=$1 and membership_id=$2', [category, firstM]);
+  expect(await publish([assigned])).toEqual({ published: 1 });
+  expect(await publish([assigned], coach)).toEqual({ published: 0 });
+  await expect(playerAction(first, assigned, false)).rejects.toMatchObject({ message: 'NOTE_NOT_FOUND' });
+  await matches(coach, match, 'publish');
+  expect(await analysis(first, match, 'list')).toMatchObject([{ id: assigned, publisher: 'Admin', viewedAt: null }]);
+  await expect(playerAction(first, categoryNote)).rejects.toMatchObject({ message: 'NOTE_NOT_FOUND' });
+  await expect(playerAction(second, assigned)).rejects.toMatchObject({ message: 'NOTE_NOT_FOUND' });
+  await expect(playerAction(coach, assigned)).rejects.toMatchObject({ message: 'MATCH_SCOPE_REQUIRED' });
+  expect(await playerAction(first, assigned, false)).toMatchObject({ size: 10, startMs: 100, endMs: 1500, asset: expect.any(String) });
+  expect(await sql('select count(*)::int as value from note_views where note_id=$1', assigned)).toBe(0);
+  const firstView = await playerAction(first, assigned);
+  expect(firstView).toMatchObject({ viewedAt: expect.any(String) });
+  expect(await playerAction(first, assigned)).toEqual(firstView);
+  expect(await Promise.all([publish(null), publish([categoryNote], coach)])).toEqual([{ published: 1 }, { published: 0 }]);
+  await playerAction(second, categoryNote);
+  expect(await analysis(coach, match, 'list', { player: firstM, viewing: 'viewed', q: 'review', publication: 'published' }))
+    .toMatchObject([{ id: assigned, viewing: { personal: true, viewed: 1, total: 1 } }]);
+  expect(await analysis(coach, match, 'list', { player: firstM, viewing: 'unviewed' })).toMatchObject([{ id: categoryNote }]);
+  expect(await analysis(coach, match, 'list', { viewing: 'partial' })).toMatchObject([{ id: categoryNote }]);
+  expect(await analysis(coach, match, 'viewing-summary')).toMatchObject([{ id: firstM, viewed: 1, total: 2 }, { id: secondM, viewed: 1, total: 1 }]);
+  expect(await analysis(admin, match, 'viewing-recipients', { id: categoryNote })).toMatchObject([{ id: firstM, viewedAt: null }, { id: secondM, viewedAt: expect.any(String) }]);
+  await expect(analysis(first, match, 'viewing-recipients', { id: categoryNote })).rejects.toMatchObject({ message: 'MATCH_SCOPE_REQUIRED' });
+  await analysis(coach, match, 'save', { ...input, id: assigned, publication: 'draft', text: 'Edited by the coach' });
+  expect(await analysis(first, match, 'list')).toMatchObject([{ id: assigned, publication: 'published', publisher: 'Admin', ...firstView as object }, { id: categoryNote }]);
+  await db.query('update category_memberships set active=false where category_id=$1 and membership_id=$2', [category, secondM]);
+  expect(await analysis(coach, match, 'list', { viewing: 'none' })).toMatchObject([{ id: categoryNote, viewing: { viewed: 0, total: 1 } }]);
+  await db.query('update category_memberships set active=true where category_id=$1 and membership_id=$2', [category, secondM]);
+  expect(await analysis(coach, match, 'list', { viewing: 'partial' })).toMatchObject([{ id: categoryNote, viewing: { viewed: 1, total: 2 } }]);
+  await matches(coach, match, 'unpublish');
+  await expect(playerAction(first, assigned)).rejects.toMatchObject({ message: 'NOTE_NOT_FOUND' });
+  await analysis(coach, match, 'delete', { id: assigned });
+  expect(await sql('select count(*)::int as value from note_views where note_id=$1', assigned)).toBe(0);
+});
+
 it('atomically deletes only selected notes and assignments from authorized draft and published matches', async () => {
   const [match, other] = await Promise.all([makeMatch(), makeMatch()]);
   const recording = id(80);
@@ -327,7 +446,7 @@ it('atomically deletes only selected notes and assignments from authorized draft
   const data = { recording, startMs: 0, endMs: 2000, audience: 'assigned', players: [firstM], text: 'Review the press' };
   const firstNote = await analysis<{ id: string }>(coach, match, 'save', data);
   const secondNote = await analysis<{ id: string }>(coach, match, 'save', { ...data, text: 'Team shape', audience: 'category', players: [] });
-  const kept = await analysis<{ id: string }>(coach, match, 'save', { ...data, text: 'Keep this note' });
+  const kept = await analysis<{ id: string }>(coach, match, 'save', { ...data, text: 'Keep this note', publication: 'published' });
   const elsewhere = await analysis<{ id: string }>(coach, other, 'save', { ...data, recording: otherRecording });
   const remove = (notes: string[], actor = coach, scope = category, target = match) =>
     sql('select app_delete_match_notes($1,$2,$3,$4,$5) as value', actor, team, scope, target, notes);
@@ -371,8 +490,9 @@ it('archives all generations safely, retains analysis and allows exact-file rest
   await readyRecording(match, rec, 6000, 'First half');
   await readyRecording(match, other, 6000, 'Second half');
   const input = { recording: rec, startMs: 1000, endMs: 2000, audience: 'assigned', players: [firstM], text: 'Watch the press' };
-  const note = await analysis<{ id: string }>(coach, match, 'save', input);
+  const note = await analysis<{ id: string }>(coach, match, 'save', { ...input, publication: 'published' });
   await matches(coach, match, 'publish');
+  const view = await sql('select app_player_note_action($1,$2,$3,$4,$5,true) as value', first, team, category, match, note.id);
   expect(await matches(first, match, 'detail')).toMatchObject({ expiresAt: null, status: 'published' });
   const before = await totals() as { used: number; cleanup: number };
   await expect(archive(match, 'archive', first)).rejects.toMatchObject({ message: 'MATCH_SCOPE_REQUIRED' });
@@ -432,7 +552,7 @@ it('archives all generations safely, retains analysis and allows exact-file rest
   await expect(matches(first, match, 'detail')).rejects.toMatchObject({ message: 'MATCH_NOT_FOUND' });
   await matches(coach, match, 'publish', { retentionDays: 7 });
   expect(await matches(first, match, 'detail')).toMatchObject({ status: 'published', recordings: [{ id: rec }, { id: other }] });
-  expect(await analysis(first, match, 'list')).toMatchObject([{ id: note.id, recording: rec, text: 'Keep the center closed', players: [] }]);
+  expect(await analysis(first, match, 'list')).toMatchObject([{ id: note.id, recording: rec, text: 'Keep the center closed', players: [], ...view as object }]);
   const breakdown = await sql('select app_storage_breakdown($1,$2,$3) as value', coach, team, category);
   expect(breakdown).toMatchObject({ categories: [{ id: category }], matches: expect.arrayContaining([expect.objectContaining({ id: match, bytes: 20 })]) });
   await expect(sql('select app_storage_breakdown($1,$2,$3) as value', first, team, category)).rejects.toMatchObject({ message: 'MATCH_SCOPE_REQUIRED' });

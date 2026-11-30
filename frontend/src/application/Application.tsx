@@ -124,8 +124,8 @@ function Workspace() {
   const coach = team?.role === 'coach' || team?.role === 'admin';
   const admin = team?.role === 'admin';
   const nav = [{ path: overview, label: 'Matches' }, { path: '/app/password', label: 'Account' }];
-  if (coach && category) nav.splice(1, 0, { path: '/app/members', label: 'Category roster' });
-  if (admin) nav.splice(-1, 0, { path: '/app/directory', label: 'Team directory' }, { path: '/app/categories', label: 'Categories' });
+  if (coach) nav.splice(1, 0, { path: '/app/members', label: 'Members' });
+  if (admin) nav.splice(-1, 0, { path: '/app/categories', label: 'Categories' });
   const selectCategory = (id: string) => {
     if (!team || !preference) return;
     window.sessionStorage.setItem(teamKey, team.id);
@@ -149,13 +149,13 @@ function Workspace() {
                 const next = account.teams.find((item) => item.id === event.target.value);
                 if (!next) return;
                 window.sessionStorage.setItem(teamKey, next.id);
-                const adminPage = currentPage === '/app/directory' || currentPage === '/app/categories';
+                const adminPage = currentPage === '/app/categories';
                 if (matchId || (adminPage && next.role !== 'admin') || (currentPage === '/app/members' && next.role === 'player')) {
                   window.location.assign(overview);
                 } else setSelected(next.id);
               }}>{account.teams.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
             </label>}
-            {team && team.categories.length > 1 && <label className="lab-label">Active category
+            {currentPage !== '/app/members' && team && team.categories.length > 1 && <label className="lab-label">Active category
               <select className="lab-input" value={category?.id ?? ''} onChange={(event) => selectCategory(event.target.value)}>
                 {!category && <option value="" disabled>Choose a category</option>}
                 {team.categories.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
@@ -169,8 +169,7 @@ function Workspace() {
         </nav>
       </section>
       {currentPage === '/app/password' ? <><ProfileName name={account.displayName} refreshed={refresh} />{account.username && <PasswordForm username={account.username} />}</>
-        : currentPage === '/app/members' && team && coach && category ? <TeamRoster key={category.id} team={team} category={category} userId={account.userId} />
-        : currentPage === '/app/directory' && team && admin ? <TeamRoster key={team.id} team={team} userId={account.userId} activeCategoryId={category?.id} />
+        : currentPage === '/app/members' && team && coach ? <TeamRoster key={team.id} team={team} userId={account.userId} />
         : currentPage === '/app/categories' && team && admin ? <CategorySettings key={team.id} team={team} refreshed={refresh} />
         : matchId && !linkedCategory ? <section className="lab-panel space-y-3">
           <a className="lab-link" href={overview}>Back to matches</a>

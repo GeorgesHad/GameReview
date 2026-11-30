@@ -52,6 +52,12 @@ Admin-only category deletion locks the category row and uses the restrictive mat
 
 New, restoration and lab uploads share 24-hour inactivity semantics. R2 ListParts confirms correctly sized parts and supplies their modification time. PostgreSQL records newly confirmed ordinals, extends the deadline using provider time and fences signed part leases against cleanup. Scheduled cleanup reconciles newly discovered provider progress before aborting an inactive session. R2 independently applies a finite lifecycle rule from the original initiation date.
 
+Members uses one staff directory query with category scope enforced in PostgreSQL. Admins can query the whole team even before choosing a match category. Coaches see members in their assigned categories and retain the separate restricted lookup for assigning an existing player. Category additions and removals share the roster transaction lock, and team removal keeps the existing tombstone and role protections.
+
+Note publication is independent of match publication. Database transactions preserve creator and publisher identities, serialize with roster changes, and validate current recipients and ready recordings before publishing drafts. Legacy notes keep their visibility and nullable historical authorship. A unique note and membership pair records the first open. Staff queries aggregate across current recipients and expand one note's recipients on request. Player queries return only their own first-open state. The view record follows the note across editing, archiving and restoration of the same recording.
+
+The player clip endpoint rechecks the note, match, membership, recording generation and published visibility before issuing the existing private R2 GET signature. The browser lazy-loads Mediabunny and validates bounded `206` responses before copying AVC and AAC samples into a temporary MP4. The download is held in memory until replaced or the match is closed. Media stays between the browser and private R2. Worker involvement is authorization and signing. Renewal requires the same recording generation and note boundaries. See the DEV acceptance steps for range CORS and timestamp limits. [Phase 9 DEV checklist](README.md#deploy-and-verify-phase-9-on-dev)
+
 ## Requirements review and decisions to validate
 
 | Issue | Decision or validation gate |

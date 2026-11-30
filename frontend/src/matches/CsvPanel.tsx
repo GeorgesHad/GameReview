@@ -13,6 +13,7 @@ export function CsvPanel({ path, recordings, imported }: {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [retryOnly, setRetryOnly] = useState(false);
+  const [publication, setPublication] = useState<'draft' | 'published'>('draft');
   const available = recordings.filter((item) => item.status === 'ready');
   const references = new Map<string, { count: number; resolved: string | null }>();
   for (const row of batch?.preview.rows ?? []) {
@@ -30,6 +31,7 @@ export function CsvPanel({ path, recordings, imported }: {
   async function prepare(file: File) {
     setFile(file);
     setBatch(undefined);
+    setPublication('draft');
     setBusy(true);
     setError('');
     try {
@@ -64,7 +66,7 @@ export function CsvPanel({ path, recordings, imported }: {
     setBusy(true);
     setError('');
     try {
-      const result = await send<ImportResult>(`${path}/import`, 'POST', { csv: batch.csv, importId: batch.id, mappings: submittedMappings() });
+      const result = await send<ImportResult>(`${path}/import`, 'POST', { csv: batch.csv, importId: batch.id, mappings: submittedMappings(), publication });
       setRetryOnly(false);
       if ('imported' in result) {
         imported(`${result.imported} note${result.imported === 1 ? '' : 's'} imported.`);
@@ -129,9 +131,15 @@ export function CsvPanel({ path, recordings, imported }: {
             </tr>)}</tbody>
           </table>
         </div>
-        {batch.preview.valid && <button className="lab-button lab-primary" disabled={busy} onClick={() => void confirm()}>
-          {busy ? 'Importing…' : retryOnly ? 'Retry confirmation' : 'Confirm and append notes'}
-        </button>}
+        {batch.preview.valid && <div className="flex flex-wrap items-end gap-2">
+          <label className="lab-label">Import as<select className="lab-input" disabled={busy || retryOnly} value={publication}
+            onChange={(event) => setPublication(event.target.value === 'published' ? 'published' : 'draft')}>
+            <option value="draft">Drafts</option><option value="published">Published notes</option>
+          </select></label>
+          <button className="lab-button lab-primary" disabled={busy} onClick={() => void confirm()}>
+            {busy ? 'Importing…' : retryOnly ? 'Retry confirmation' : 'Confirm and append notes'}
+          </button>
+        </div>}
       </>}
     </div>}
   </details>;

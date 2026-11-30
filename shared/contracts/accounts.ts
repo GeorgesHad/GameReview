@@ -18,9 +18,14 @@ export const resetPassword = z.strictObject({ password });
 export const assignPlayer = z.strictObject({ memberId: entityId });
 export const rosterSearch = z.strictObject({ q: z.optional(search), after: z.optional(entityId) });
 export const directorySearch = z.strictObject({
-  q: z.optional(search), after: z.optional(entityId), role: z.optional(membershipRole), category: z.optional(entityId),
+  q: z.optional(search), after: z.optional(entityId), role: z.optional(membershipRole), category: z.optional(z.union([entityId, z.literal('unassigned')])),
   status: z.optional(z.enum(['active', 'inactive'])),
 });
+
+const categoryIds = z.array(entityId).check(z.maxLength(50));
+export const changeMemberCategories = z.strictObject({ add: categoryIds, remove: categoryIds })
+  .check(z.refine(({ add, remove }) => add.length + remove.length > 0 &&
+    new Set([...add, ...remove].map((id) => id.toLowerCase())).size === add.length + remove.length));
 
 export type MemberUpdate = z.infer<typeof updateMember>;
 export type Role = z.infer<typeof membershipRole>;

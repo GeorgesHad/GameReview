@@ -4,7 +4,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod/mini';
 import type { ZodMiniType } from 'zod/mini';
 import { entityId } from '../../../shared/contracts/accounts';
-import { csvImportInput, csvPreviewInput, deleteNotesInput, matchInput, maxCsvBytes, noteInput, noteRecordingInput, orderInput, parseTimestamp, recordingInput, recordingTitle, restoreInput, retentionInput, timestamp } from '../../../shared/contracts/matches';
+import { csvImportInput, csvPreviewInput, deleteNotesInput, matchInput, maxCsvBytes, noteInput, noteRecordingInput, orderInput, parseTimestamp, publication, publishNotesInput, recordingInput, recordingTitle, restoreInput, retentionInput, timestamp, viewingFilter } from '../../../shared/contracts/matches';
 import type { ImportResult, MatchDetail, MatchSummary, Note, NoteRecordingResult, Page, Player } from '../../../shared/contracts/matches';
 import { authConfig } from '../accounts/routes';
 import { verifySupabaseUser } from '../accounts/supabase';
@@ -209,7 +209,32 @@ matchRoutes.get(notes, async (c) => {
   const at = c.req.query('at');
   const time = at ? parseTimestamp(at) : null;
   if (at && time === null) throw new ApiError(422, 'INVALID_TIMESTAMP', 'Use HH:MM:SS or HH:MM:SS.mmm.');
-  return c.json(page(await db.analysis<Note[]>('list', { recording: filter('recording'), player: filter('player'), after: filter('after'), at: time })));
+  const state = publication.safeParse(c.req.query('publication') || undefined);
+  const viewing = viewingFilter.safeParse(c.req.query('viewing') || undefined);
+  const q = c.req.query('q')?.trim() || null;
+  if ((c.req.query('publication') && !state.success) || (c.req.query('viewing') && !viewing.success) || (q && q.length > 120)) {
+    throw new ApiError(422, 'INVALID_INPUT', 'Check the note filters and use up to 120 characters for search.');
+  }
+  return c.json(page(await db.analysis<Note[]>('list', {
+    recording: filter('recording'), player: filter('player'), after: filter('after'), at: time,
+    publication: state.success ? state.data : null, viewing: viewing.success ? viewing.data : null, q,
+  })));
+});
+
+matchRoutes.post(`${notes}/publish`, metadataBody, async (c) => {
+  const data = await input(c, publishNotesInput);
+  return c.json(await (await matchRepository(c)).publishNotes('notes' in data ? data.notes.map((value) => value.toLowerCase()) : null));
+});
+matchRoutes.get(`${notes}/viewing-summary`, async (c) =>
+  c.json(await (await matchRepository(c)).analysis('viewing-summary')));
+matchRoutes.get(`${notes}/:noteId/recipients`, async (c) =>
+  c.json(await (await matchRepository(c)).analysis('viewing-recipients', { id: id(c.req.param('noteId')) })));
+matchRoutes.post(`${notes}/:noteId/viewed`, async (c) =>
+  c.json(await (await matchRepository(c)).playerNote(id(c.req.param('noteId')), true)));
+matchRoutes.post(`${notes}/:noteId/clip`, async (c) => {
+  const { objectKey, size, startMs, endMs, asset } = await (await matchRepository(c))
+    .playerNote<{ objectKey: string; size: number; startMs: number; endMs: number; asset: string }>(id(c.req.param('noteId')), false);
+  return c.json({ ...(await storage(c).signPlayback(objectKey)), size, startMs, endMs, asset });
 });
 
 matchRoutes.post(`${notes}/delete-selected`, metadataBody, async (c) => {
@@ -256,9 +281,9 @@ matchRoutes.post(`${csv}/preview`, csvBody, async (c) => {
 });
 matchRoutes.post(`${csv}/import`, csvBody, async (c) => {
   const db = await matchRepository(c);
-  const { csv, importId, mappings = [] } = await input(c, csvImportInput);
+  const { csv, importId, mappings = [], publication } = await input(c, csvImportInput);
   const rows = parseNotesCsv(csv, mappings);
-  const result = await db.analysis<ImportResult>('import', { importId, rows, sha256: await digest(importContent(csv, mappings)) });
+  const result = await db.analysis<ImportResult>('import', { importId, rows, ...(publication && { publication }), sha256: await digest(importContent(csv, mappings)) });
   return c.json(result);
 });
 
