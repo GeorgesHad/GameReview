@@ -1,8 +1,8 @@
-import { newRecording, partBytes, uploadPartTimeoutMs } from '../../../shared/contracts/video-poc';
-import type { Recording, SignedVideoUrl } from '../../../shared/contracts/video-poc';
+import { newRecording } from '../../../shared/contracts/video-poc';
+import type { Recording } from '../../../shared/contracts/video-poc';
 import { readDuration } from './media-file';
-
-type UploadApi = <T>(path: string, init?: RequestInit) => Promise<T>;
+import { uploadMultipart } from './multipart';
+import type { UploadApi } from './multipart';
 
 function aborted(signal: AbortSignal) {
   return signal.reason ?? new DOMException('Upload paused', 'AbortError');
@@ -29,55 +29,6 @@ function hashFile(file: File, signal: AbortSignal, report: (bytes: number) => vo
   });
 }
 
-class PartTransferError extends Error {
-  constructor(message: string, readonly retry: boolean) { super(message); }
-}
-
-function putPart(url: string, blob: Blob, signal: AbortSignal, report: (bytes: number) => void): Promise<void> {
-  return new Promise((resolve, reject) => {
-    signal.throwIfAborted();
-    const xhr = new XMLHttpRequest();
-    const onAbort = () => xhr.abort();
-    xhr.open('PUT', url);
-    xhr.timeout = uploadPartTimeoutMs;
-    xhr.upload.onprogress = (event) => report(event.loaded);
-    xhr.onload = () => {
-      if (xhr.status >= 200 && xhr.status < 300) {
-        if (xhr.getResponseHeader('ETag')) resolve();
-        else reject(new PartTransferError('R2 did not expose ETag. Check the bucket CORS policy, then resume.', false));
-      } else reject(new PartTransferError(
-        `R2 rejected the part with HTTP ${xhr.status}. Check the bucket credentials and signed upload configuration, then resume.`,
-        xhr.status === 429 || xhr.status >= 500 || xhr.status === 403,
-      ));
-    };
-    xhr.onerror = xhr.ontimeout = () => reject(new PartTransferError('Direct upload to R2 failed. Check your connection and the bucket CORS origin, then resume.', true));
-    xhr.onabort = () => reject(aborted(signal));
-    xhr.onloadend = () => signal.removeEventListener('abort', onAbort);
-    signal.addEventListener('abort', onAbort, { once: true });
-    xhr.send(blob);
-  });
-}
-
-async function transferPart(api: UploadApi, id: string, number: number, blob: Blob, signal: AbortSignal, report: (bytes: number) => void) {
-  for (let attempt = 1; ; attempt++) {
-    const { url } = await api<SignedVideoUrl>(`/${id}/parts/${number}`, { method: 'POST', signal });
-    try {
-      await putPart(url, blob, signal, report);
-      break;
-    } catch (error) {
-      if (!(error instanceof PartTransferError) || !error.retry) throw error;
-      const { completed } = await api<{ completed: number[] }>(`/${id}/parts?part=${number}`, { signal });
-      if (completed.includes(number)) return;
-      if (attempt >= 3) throw error;
-      report(0);
-      await new Promise((resolve) => window.setTimeout(resolve, 500 * attempt));
-      signal.throwIfAborted();
-    }
-  }
-  const { completed } = await api<{ completed: number[] }>(`/${id}/parts?part=${number}`, { signal });
-  if (!completed.includes(number)) throw new Error('R2 has not confirmed this part. Resume with the original file.');
-}
-
 export async function uploadFile(
   file: File,
   options: { id: string; resume?: Recording; restore?: Pick<Recording, 'size' | 'sha256'>; available: number; signal: AbortSignal; report: (label: string, fraction: number) => void; api: UploadApi },
@@ -100,19 +51,8 @@ export async function uploadFile(
   });
   if (restore && recording.status === 'ready') return recording;
   if (recording.status !== 'uploading') throw new Error('This recording is already being processed. Check the refreshed list.');
-  const { completed } = await api<{ completed: number[] }>(`/${id}/parts`, { signal });
-  const uploaded = new Set(completed);
-  const count = Math.ceil(file.size / partBytes);
-  let bytesSent = completed.reduce((total, number) => total + file.slice((number - 1) * partBytes, number * partBytes).size, 0);
-
-  for (let part = 1; part <= count; part++) {
-    if (uploaded.has(part)) continue;
-    const slice = file.slice((part - 1) * partBytes, part * partBytes);
-    report(`Uploading part ${part} of ${count}`, bytesSent / file.size);
-    await transferPart(api, id, part, slice, signal, (bytes) => report(`Uploading part ${part} of ${count}`, (bytesSent + bytes) / file.size));
-    bytesSent += slice.size;
-    report(`Uploaded part ${part} of ${count}`, bytesSent / file.size);
-  }
+  await uploadMultipart(file, id, api, signal, report);
+  signal.throwIfAborted();
   report('Verifying the uploaded object', 1);
   return api<Recording>(`/${id}/complete`, { method: 'POST', signal });
 }

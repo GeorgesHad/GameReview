@@ -37,6 +37,7 @@ export function RecordingPanel({ path, match, staff, refresh }: {
 
   async function transfer(event: FormEvent<HTMLFormElement>, item?: MatchRecording) {
     event.preventDefault();
+    if (active.current) return;
     const form = event.currentTarget;
     const data = new FormData(form);
     const file = data.get('file');
