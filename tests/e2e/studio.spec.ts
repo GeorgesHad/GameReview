@@ -206,9 +206,8 @@ test('captures notes by keyboard, restores playback and recovers files, bookmark
   await page.keyboard.press('Enter');
   await expect(page.getByLabel('Feedback')).toHaveValue('Recover this unfinished draft');
   await page.keyboard.press('Escape');
-  await expect(page.getByRole('button', { name: 'Keep editing' })).toBeVisible();
-  await page.getByRole('button', { name: 'Discard changes', exact: true }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Resume unfinished annotation' })).toHaveCount(0);
   await expect(page.getByText('Everyone stay compact', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Private bookmarks', exact: true }).click();
   await expect(page.getByText('PRIVATE MARKER')).toBeVisible();
@@ -221,6 +220,112 @@ test('captures notes by keyboard, restores playback and recovers files, bookmark
   await page.getByRole('button', { name: 'Delete bookmark', exact: true }).click();
   await expect(page.getByText('PRIVATE MARKER')).toHaveCount(0);
 });
+
+for (const viewing of ['native fullscreen', 'expanded fallback'] as const) {
+  test(`keeps Studio play and annotations in ${viewing}`, async ({ page }) => {
+    const fallback = viewing === 'expanded fallback';
+    await authFixtures(page);
+    await page.goto('/app/studio');
+    await signIn(page);
+    await createSession(page, 'Immersive session');
+    await page.getByLabel('Select local video files').setInputFiles(media('Camera.mp4'));
+    const video = await position(page, 3.2);
+    const player = page.getByRole('region', { name: 'Local recording player' });
+    const popup = player.getByRole('dialog');
+    const search = popup.getByLabel('Search players');
+    const feedback = popup.getByLabel('Feedback');
+    const start = popup.getByLabel('Start', { exact: true });
+    const end = popup.getByLabel('End', { exact: true });
+    const snapshot = () => video.evaluate((node: HTMLVideoElement) => ({
+      paused: node.paused, at: node.currentTime, speed: node.playbackRate, transform: node.style.transform,
+    }));
+
+    await page.keyboard.press('2');
+    await page.getByLabel('Search players').fill('alice');
+    await page.keyboard.press('Enter');
+    await page.getByLabel('Feedback').fill('Remember Alice');
+    await page.getByRole('button', { name: 'Save & Resume', exact: true }).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Pause', exact: true }).click();
+    await page.getByLabel('Speed').selectOption('0.25');
+    await position(page, 3.2);
+    if (fallback) await player.evaluate((node) => Object.defineProperty(node, 'requestFullscreen', { value: undefined }));
+    await player.getByRole('button', { name: 'Fullscreen', exact: true }).click();
+    const immersed = () => player.evaluate((node, expanded) =>
+      expanded ? node.classList.contains('video-expanded') : document.fullscreenElement === node, fallback);
+    await expect.poll(immersed).toBe(true);
+    await expect(player).toBeFocused();
+    await player.getByRole('button', { name: 'Zoom in' }).click();
+    const beforePan = await snapshot();
+    const viewport = (await page.getByLabel('Video viewport').boundingBox())!;
+    const x = viewport.x + viewport.width / 2;
+    const y = viewport.y + viewport.height * 0.4;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 24, y + 15);
+    await page.mouse.up();
+    await expect.poll(async () => (await snapshot()).transform).not.toBe(beforePan.transform);
+    const beforeCapture = await snapshot();
+    await page.keyboard.press('2');
+    await expect(popup).toBeVisible();
+    await expect(search).toBeFocused();
+    await expect(popup.getByRole('option', { name: /Alice Defender/, selected: true })).toBeVisible();
+    await page.keyboard.press('Enter');
+    await expect(feedback).toBeFocused();
+    await expect(start).toHaveValue('00:00:00');
+    await expect(end).toHaveValue('00:00:03.200');
+    await page.keyboard.type('Fullscreen feedback');
+    await start.fill('00:00:00.500');
+    await end.fill('00:00:02');
+    await popup.getByRole('button', { name: 'Change recipients' }).click();
+    await expect(search).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Space');
+    await page.keyboard.press('ArrowUp');
+    await expect(popup.getByRole('option', { name: /Alice Defender/, selected: true })).toBeVisible();
+    await expect(popup.getByRole('option', { name: /Bea Forward/, selected: true })).toBeVisible();
+    await page.keyboard.press('Enter');
+    await expect(feedback).toBeFocused();
+    await expect(feedback).toHaveValue('Fullscreen feedback');
+    await expect(start).toHaveValue('00:00:00.500');
+    await expect(end).toHaveValue('00:00:02');
+    await popup.getByRole('button', { name: 'Preview segment' }).click();
+    await expect.poll(async () => (await snapshot()).at).toBeLessThan(2);
+    expect(await immersed()).toBe(true);
+    await expect(popup).toBeVisible();
+    await feedback.focus();
+    await page.keyboard.press('Control+Enter');
+    await expect(popup).toHaveCount(0);
+    await expect(player).toBeFocused();
+    await expect.poll(async () => (await snapshot()).at).toBeGreaterThanOrEqual(beforeCapture.at);
+    await expect.poll(async () => (await snapshot()).paused).toBe(false);
+    expect(await snapshot()).toMatchObject({ speed: beforeCapture.speed, transform: beforeCapture.transform });
+    expect(await immersed()).toBe(true);
+
+    await page.keyboard.press('2');
+    await expect(search).toBeFocused();
+    await expect.poll(async () => (await snapshot()).paused).toBe(true);
+    await page.keyboard.press('Enter');
+    await expect(feedback).toBeFocused();
+    await page.keyboard.type('Discarded text');
+    await page.keyboard.press('Escape');
+    await expect(popup).toHaveCount(0);
+    await expect(player).toBeFocused();
+    expect(await immersed()).toBe(true);
+    await expect.poll(async () => (await snapshot()).paused).toBe(false);
+    await page.keyboard.press('Space');
+    await expect.poll(async () => (await snapshot()).paused).toBe(true);
+    await page.keyboard.press('2');
+    await expect(popup).toBeVisible();
+    await popup.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(popup).toHaveCount(0);
+    expect(await immersed()).toBe(true);
+    await player.getByRole('button', { name: 'Exit fullscreen' }).click();
+    await expect.poll(immersed).toBe(false);
+    await expect(page.getByText('Fullscreen feedback', { exact: true })).toBeVisible();
+    await expect(page.getByText('Discarded text', { exact: true })).toHaveCount(0);
+  });
+}
 
 test('keeps a failed local save editable and supports editing and deleting a saved annotation', async ({ page }) => {
   await authFixtures(page, 'admin');

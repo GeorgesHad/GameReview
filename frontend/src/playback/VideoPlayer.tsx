@@ -10,6 +10,7 @@ import { VideoViewport } from './VideoViewport';
 
 const speeds = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
 const stamp = (seconds: number) => timestamp(Math.floor(Math.max(0, seconds)) * 1000);
+const clipStamp = (seconds: number) => timestamp(Math.round(Math.max(0, seconds) * 10) * 100);
 type Choice = { clip: Clip; noteId?: string; automatic?: boolean };
 
 export function VideoPlayer({ path, recordings, notes = [], mode, initialRecording, initialNote, visibleNotes, onNoteOpened, clipAction, close }: {
@@ -167,12 +168,18 @@ export function VideoPlayer({ path, recordings, notes = [], mode, initialRecordi
     if (session.current?.wantsPlayback) session.current.toggle();
   }
 
-  const start = mode === 'highlights' ? choice?.clip.start ?? 0 : 0;
-  const end = Math.min(player.duration, choice?.clip.end ?? Infinity);
+  const clip = choice?.clip;
+  const bounded = clip?.end !== undefined;
+  const duration = player.duration || (active?.durationMs ?? 0) / 1000;
+  const start = bounded ? clip.start : 0;
+  const end = Math.max(start, Math.min(duration, clip?.end ?? Infinity));
   const ready = !!active && player.duration > 0 && !player.error;
   const videoId = active?.id;
   const activeNotes = useMemo(() => mode === 'full' ? notes.filter((note) => note.recording === videoId) : [], [mode, notes, videoId]);
   const time = Math.max(start, Math.min(end, player.time));
+  const clock = bounded ? clipStamp : stamp;
+  const elapsed = clock(time - start);
+  const total = clock(end - start);
 
   return <>
     <section ref={container} className={`lab-panel video-player ${expanded ? 'video-expanded' : ''}`}>
@@ -205,8 +212,8 @@ export function VideoPlayer({ path, recordings, notes = [], mode, initialRecordi
         </div>}
         {active && <>
           <div className="relative">
-            <input type="range" aria-label="Video position" aria-valuetext={stamp(time)} className="h-11 w-full accent-[#c3f27d]" min={start}
-              max={Math.max(start, end)} step="any" value={time} disabled={!ready} onChange={(event) => session.current?.seek(event.target.valueAsNumber)} />
+            <input type="range" aria-label="Video position" aria-valuetext={`${elapsed} of ${total}`} className="h-11 w-full accent-[#c3f27d]" min={start}
+              max={end} step="any" value={time} disabled={!ready} onChange={(event) => session.current?.seek(event.target.valueAsNumber)} />
             {ready && activeNotes.map((note) => <span key={note.id} aria-hidden="true" className="pointer-events-none absolute top-8 size-1.5 rounded-full bg-[#f5cb83]"
               style={{ left: `${Math.min(99, (100 * note.startMs) / (1000 * end))}%` }} />)}
           </div>
@@ -216,7 +223,7 @@ export function VideoPlayer({ path, recordings, notes = [], mode, initialRecordi
             </button>
             <button className="lab-button" disabled={!ready} onClick={() => session.current?.seek((video.current?.currentTime ?? 0) - 10)}>−10 s</button>
             <button className="lab-button" disabled={!ready} onClick={() => session.current?.seek((video.current?.currentTime ?? 0) + 10)}>+10 s</button>
-            <span className="text-sm tabular-nums">{stamp(player.time)} / {stamp(player.duration || active.durationMs / 1000)}</span>
+            <span className="text-sm tabular-nums">{elapsed} / {total}</span>
             <label className="lab-label video-setting">Speed<select className="lab-input" value={speed} onChange={(event) => {
               const rate = Number(event.target.value);
               const media = video.current!;

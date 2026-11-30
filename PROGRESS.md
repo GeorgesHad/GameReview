@@ -32,6 +32,8 @@ Phase 9 needs DEV migrations `20261130006000` and `20261130007000`, plus verific
 
 Analysis Studio uses the existing DEV deployment, configuration and database schema. Verify a disposable live draft submission and physical-browser playback and fullscreen with representative local recordings. [Studio usage and acceptance](README.md#analysis-studio-for-coaches)
 
+Studio annotations stay over fullscreen and expanded playback through recipient selection, editing, preview, and save or cancel. Player highlights and coach note previews show progress within the note’s range. Physical-browser acceptance remains pending.
+
 The DEV Video Lab page and endpoints have been removed. Existing lab objects and reservations retain their storage accounting, with scheduled cleanup for expired uploads.
 
 Adaptive parallel uploads are implemented for new match recordings and restorations. The controlled local simulation covers throughput and request counts. Hosted throughput and Worker CPU under parallel traffic remain to be verified in DEV. [Multipart upload and inactivity behavior](docs/operations.md#multipart-inactivity-and-the-r2-fallback)

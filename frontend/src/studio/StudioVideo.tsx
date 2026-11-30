@@ -8,6 +8,8 @@ export type Cue = { start: number; end?: number; play?: boolean };
 export type StudioTransport = {
   capture: () => { at: number; playing: boolean; ready: boolean };
   pause: () => void; toggle: () => void; seekBy: (seconds: number) => void; open: (cue: Cue) => void; changeSpeed: (direction: number) => void;
+  overlayHost: () => HTMLElement | null;
+  focus: () => void;
 };
 
 const speeds = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
@@ -19,7 +21,7 @@ export function StudioVideo({ ref, recording, file, initial, report }: {
   const video = useRef<HTMLVideoElement>(null);
   const container = useRef<HTMLElement>(null);
   const session = useRef<PlaybackSession>(null);
-  const initialCue = useRef(initial);
+  const initialCue = useEffectEvent(() => initial);
   const [player, setPlayer] = useState(initialPlayer);
   const [speed, setSpeed] = useState(1);
   const [volume, setVolume] = useState(1);
@@ -39,7 +41,7 @@ export function StudioVideo({ ref, recording, file, initial, report }: {
       progress(Math.round(media.currentTime * 1000));
     }, { local: true });
     session.current = playback;
-    const cue = initialCue.current;
+    const cue = initialCue();
     segment.current = cue.end !== undefined;
     playback.open({ recording, start: cue.start / 1000, ...(cue.end !== undefined && { end: cue.end / 1000 }) }, cue.play ?? false);
     const savePosition = () => {
@@ -77,7 +79,9 @@ export function StudioVideo({ ref, recording, file, initial, report }: {
     if (!expanded) return;
     const overflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
-    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape' && !document.querySelector('.studio-dialog[open]')) setExpanded(false); };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.repeat && !event.defaultPrevented && !container.current?.querySelector('dialog[open]')) setExpanded(false);
+    };
     document.addEventListener('keydown', escape);
     return () => { document.body.style.overflow = overflow; document.removeEventListener('keydown', escape); };
   }, [expanded]);
@@ -115,12 +119,21 @@ export function StudioVideo({ ref, recording, file, initial, report }: {
     toggle() { session.current?.toggle(); },
     seekBy(seconds) { seek((video.current?.currentTime ?? 0) + seconds); },
     open,
+    overlayHost() {
+      const element = container.current;
+      return expanded || document.fullscreenElement === element ? element : null;
+    },
+    focus() { container.current?.focus({ preventScroll: true }); },
     changeSpeed(direction) {
       rate(speeds[Math.min(speeds.length - 1, Math.max(0, speeds.indexOf(speed) + direction))]!);
     },
   }));
 
   const immersive = fullscreen || expanded;
+  useEffect(() => {
+    if (immersive) container.current?.focus({ preventScroll: true });
+  }, [immersive]);
+
   async function expand() {
     if (expanded) { setExpanded(false); setHidden(false); return; }
     if (fullscreen) { await document.exitFullscreen(); return; }
@@ -130,7 +143,8 @@ export function StudioVideo({ ref, recording, file, initial, report }: {
     } catch { setExpanded(true); }
   }
 
-  return <section className={`video-player rounded-xl border border-emerald-100/15 p-2 ${expanded ? 'video-expanded' : ''}`} ref={container} aria-label="Local recording player">
+  return <section className={`video-player rounded-xl border border-emerald-100/15 p-2 ${expanded ? 'video-expanded' : ''}`} ref={container}
+    tabIndex={-1} aria-label="Local recording player">
     {immersive && <div className="video-fullscreen-status">
       <span className="video-clock">{clock(player.time)}</span>
       <button type="button" className="lab-button bg-black/75" onClick={() => setHidden(!hidden)}>{hidden ? 'Show controls' : 'Hide controls'}</button>

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import { maxImportRecipients, maxNoteLength, parseTimestamp, timestamp } from '../../../shared/contracts/matches';
 import type { Player } from '../../../shared/contracts/matches';
@@ -15,13 +15,12 @@ export function AnnotationEditor({ draft, players, recording, attached, change, 
   const [selecting, setSelecting] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [discard, setDiscard] = useState(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = dialog.current!;
     element.showModal();
     return () => element.close();
   }, []);
-  useEffect(() => { if (!selecting) details.current?.focus(); }, [selecting]);
+  useLayoutEffect(() => { if (!selecting) details.current?.focus(); }, [selecting]);
 
   const patch = (values: Partial<Capture>) => { setError(''); change({ ...draft, ...values }); };
   async function finish(action: () => Promise<void>) {
@@ -32,10 +31,7 @@ export function AnnotationEditor({ draft, players, recording, attached, change, 
     catch (cause) { finishing.current = false; setError((cause as Error).message); setBusy(false); }
   }
   function cancel() {
-    if (busy) return;
-    if (discard) { setDiscard(false); if (!selecting) requestAnimationFrame(() => details.current?.focus()); }
-    else if (draft.text.trim()) setDiscard(true);
-    else void finish(dismiss);
+    if (!busy) void finish(dismiss);
   }
   function playSegment() {
     const start = parseTimestamp(draft.start.trim()), end = parseTimestamp(draft.end.trim());
@@ -54,19 +50,18 @@ export function AnnotationEditor({ draft, players, recording, attached, change, 
   return <dialog ref={dialog} className="studio-dialog lab-panel max-h-[90dvh] overflow-y-auto text-[#f0f5e8]"
     aria-labelledby="studio-annotation-title" onCancel={(event) => { event.preventDefault(); cancel(); }}
     onKeyDown={(event) => {
-      if (event.key === 'Escape') { event.preventDefault(); if (!event.repeat) cancel(); }
-      if (!event.nativeEvent.isComposing && !event.repeat && event.key === 'Enter' && event.ctrlKey && !selecting && !busy && !discard) {
+      if (event.nativeEvent.isComposing) return;
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) cancel();
+      }
+      if (!event.repeat && event.key === 'Enter' && event.ctrlKey && !selecting && !busy) {
         event.preventDefault(); void finish(save);
       }
     }}>
     <h3 className="mb-3 text-lg font-semibold" id="studio-annotation-title">{selecting ? 'Choose recipients' : draft.id ? 'Edit annotation' : 'Annotation details'}</h3>
-    {discard ? <div className="space-y-3">
-      <p>Discard the feedback in this editor?</p>
-      <div className="flex gap-2">
-        <button type="button" className="lab-button lab-primary" onClick={() => { setDiscard(false); if (!selecting) requestAnimationFrame(() => details.current?.focus()); }}>Keep editing</button>
-        <button type="button" className="lab-button note-danger" disabled={busy} onClick={() => void finish(dismiss)}>Discard changes</button>
-      </div>
-    </div> : selecting ? <RecipientsPicker players={players} selected={draft.recipients} change={(recipients) => patch({ recipients })}
+    {selecting ? <RecipientsPicker players={players} selected={draft.recipients} change={(recipients) => patch({ recipients })}
       confirm={() => { setError(''); setSelecting(false); }} cancel={cancel} /> : <form className="space-y-3" onSubmit={(event) => { event.preventDefault(); if (!busy) void finish(save); }}>
       <p className="break-words text-sm text-[#b9c7bc]">{recording.name}</p>
       <div className="flex flex-wrap items-center gap-2">
@@ -90,7 +85,7 @@ export function AnnotationEditor({ draft, players, recording, attached, change, 
           onChange={(event) => patch({ text: event.currentTarget.value })} />
       </label>
       <div className="flex flex-wrap gap-2">
-        <button type="submit" className="lab-button lab-primary" disabled={busy}>{busy ? 'Saving…' : 'Save and resume'} <kbd className="ml-1 text-xs">Ctrl ↵</kbd></button>
+        <button type="submit" className="lab-button lab-primary" disabled={busy}>{busy ? 'Saving…' : 'Save & Resume'} <kbd aria-hidden="true" className="ml-1 text-xs">Ctrl ↵</kbd></button>
         <button type="button" className="lab-button" disabled={busy} onClick={cancel}>Cancel</button>
       </div>
     </form>}
@@ -117,7 +112,7 @@ function RecipientsPicker({ players, selected, change, confirm, cancel }: {
   const current = entries.some(({ id }) => id === active) ? active : filtered[0]?.id ?? all;
   const proposed = replace && navigated ? current : undefined;
 
-  useEffect(() => { search.current?.focus(); }, []);
+  useLayoutEffect(() => { search.current?.focus(); }, []);
 
   function select(value: string) {
     const recipients = selected === all ? [] : selected;

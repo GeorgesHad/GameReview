@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { timestamp } from '../../../shared/contracts/matches';
 import type { Player } from '../../../shared/contracts/matches';
 import { AnnotationEditor } from './AnnotationEditor';
@@ -88,6 +89,7 @@ function StudioDesk({ session, path, players, memory, save, deleteSession }: {
   const [source, setSource] = useState(session.selected ?? session.recordings[0]?.id ?? '');
   const [cue, setCue] = useState<Cue>(() => ({ start: session.positions[session.selected ?? session.recordings[0]?.id ?? ''] ?? 0 }));
   const [editor, setEditor] = useState<Capture>();
+  const [editorHost, setEditorHost] = useState<HTMLElement | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [checking, setChecking] = useState(false);
@@ -164,17 +166,17 @@ function StudioDesk({ session, path, players, memory, save, deleteSession }: {
     else { setError(''); focus.current?.focus({ preventScroll: true }); }
   }
 
-  function beginWorkflow(draft: Capture, playback: { at: number; playing: boolean } | undefined, resuming = false) {
+  function beginWorkflow(draft: Capture, playback: { at: number; playing: boolean } | undefined) {
     if (editor) return;
-    if (!resuming && session.draft && !window.confirm('Replace the unfinished annotation in this session?')) return;
     setError('');
     transport.current?.pause();
-    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+    setEditorHost(transport.current?.overlayHost() ?? null);
     setRestore(source ? { recording: source, cue: { start: playback?.at ?? session.positions[source] ?? 0, play: playback?.playing ?? false } } : undefined);
     editDraft(draft);
   }
 
   function capture(seconds: number, bookmark?: Bookmark) {
+    if (session.draft) { resumeDraft(); return; }
     const snap = transport.current?.capture();
     const recording = bookmark?.recording ?? source;
     const at = bookmark?.at ?? snap?.at;
@@ -185,7 +187,7 @@ function StudioDesk({ session, path, players, memory, save, deleteSession }: {
   function resumeDraft() {
     if (!session.draft || editor) return;
     const draft = session.draft;
-    beginWorkflow({ ...draft, recipients: eligibleSelection(draft.recipients, players) }, transport.current?.capture(), true);
+    beginWorkflow({ ...draft, recipients: eligibleSelection(draft.recipients, players) }, transport.current?.capture());
   }
 
   function closeEditor(resume: boolean) {
@@ -193,10 +195,14 @@ function StudioDesk({ session, path, players, memory, save, deleteSession }: {
     lastDraft.current = undefined;
     feedbackPending.current = false;
     setEditor(undefined);
+    setEditorHost(null);
     setRestore(undefined);
     const savedLocation = restore ?? (draft ? { recording: draft.recording, cue: { start: draft.originMs, play: draft.wasPlaying } } : undefined);
     if (savedLocation) selectRecording(savedLocation.recording, { ...savedLocation.cue, play: resume || savedLocation.cue.play === true }, 'restore');
-    requestAnimationFrame(() => focus.current?.focus({ preventScroll: true }));
+    requestAnimationFrame(() => {
+      if (transport.current) transport.current.focus();
+      else focus.current?.focus({ preventScroll: true });
+    });
   }
 
   async function saveAnnotation() {
@@ -224,6 +230,7 @@ function StudioDesk({ session, path, players, memory, save, deleteSession }: {
   }
 
   function editAnnotation(note: Annotation) {
+    if (session.draft) { resumeDraft(); return; }
     const snap = transport.current?.capture();
     const draft = { ...captureAt(note.recording, note.endMs, 0, snap?.at ?? note.startMs, snap?.playing ?? false,
       eligibleSelection(note.recipients, players)), id: note.id, start: timestamp(note.startMs), text: note.text };
@@ -322,6 +329,11 @@ function StudioDesk({ session, path, players, memory, save, deleteSession }: {
     await update((current) => ({ ...current, bookmarks: current.bookmarks.map((item) => item.id === id ? { ...item, text } : item) }));
   };
 
+  const popup = editor && draftRecording && <AnnotationEditor draft={editor} players={roster} recording={draftRecording} attached={!!files[draftRecording.id]}
+    change={editDraft} save={saveAnnotation} dismiss={dismissEditor}
+    preview={(start, end) => selectRecording(draftRecording.id, { start, ...(end !== undefined && { end, play: true }) }, 'preview')}
+    position={() => { const snap = transport.current?.capture(); return source === draftRecording.id && snap?.ready ? snap.at : undefined; }} />;
+
   return <div className="space-y-3" ref={focus} tabIndex={-1} aria-label="Analysis workspace">
     <div className="flex flex-wrap items-center gap-2">
       <h3 className="mr-auto break-all text-lg font-semibold">{session.name}</h3>
@@ -375,7 +387,7 @@ function StudioDesk({ session, path, players, memory, save, deleteSession }: {
             <button type="button" className="lab-button" aria-label={`Move ${recording.name} down`} disabled={index === session.recordings.length - 1} onClick={() => move(recording.id, 1)}>↓</button>
           </li>)}
         </ol>}
-        {active && files[active.id] ? <StudioVideo key={active.id} ref={transport} recording={active.id} file={files[active.id]!} initial={cue}
+        {active && files[active.id] ? <StudioVideo ref={transport} recording={active.id} file={files[active.id]!} initial={cue}
           report={(at) => { if (!editor) saveProgress(active.id, at); }} /> : <div className="lab-panel grid min-h-40 place-content-center space-y-2 text-center">
           {active ? <>
             <p>Reselect the original file for <strong>{active.name}</strong>.</p>
@@ -408,9 +420,6 @@ function StudioDesk({ session, path, players, memory, save, deleteSession }: {
             remove={(item) => { void update((current) => ({ ...current, bookmarks: current.bookmarks.filter(({ id }) => id !== item.id) })).catch(reportError); }} />}
       </aside>
     </div>
-    {editor && draftRecording && <AnnotationEditor draft={editor} players={roster} recording={draftRecording} attached={!!files[draftRecording.id]}
-      change={editDraft} save={saveAnnotation} dismiss={dismissEditor}
-      preview={(start, end) => selectRecording(draftRecording.id, { start, ...(end !== undefined && { end, play: true }) }, 'preview')}
-      position={() => { const snap = transport.current?.capture(); return source === draftRecording.id && snap?.ready ? snap.at : undefined; }} />}
+    {editorHost && popup ? createPortal(popup, editorHost) : popup}
   </div>;
 }

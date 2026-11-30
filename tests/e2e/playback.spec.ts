@@ -126,7 +126,7 @@ async function setup(page: Page, origin: string, durationMs = 6000, large = fals
     { id: 'note-3', startMs: 1000, endMs: 1600, recording: second, audience: 'category', text: 'Press together' },
     { id: 'note-2', startMs: large ? 220_000 : 2300, endMs: large ? 221_000 : 2900, recording: first, audience: 'assigned', text: 'Late run' },
     { id: 'note-1', startMs: large ? 65_000 : 1000, endMs: large ? 66_000 : 1600, recording: first, audience: 'assigned', text: 'Watch the space', ...noteBounds },
-  ];
+  ].map((note) => ({ ...note, players: [] }));
 
   await page.route(`${auth}/**`, (route) => {
     const headers = { 'Access-Control-Allow-Origin': 'http://127.0.0.1:4173', 'Access-Control-Allow-Methods': 'GET, OPTIONS',
@@ -166,6 +166,60 @@ async function setup(page: Page, origin: string, durationMs = 6000, large = fals
   await page.getByRole('link', { name: 'Green Rovers' }).click();
   await expect(page.getByRole('heading', { name: role === 'coach' ? 'Recordings' : 'My notes (3)' })).toBeVisible();
   return signed;
+}
+
+for (const role of ['player', 'coach'] as const) {
+  test(`uses the note range for the ${role} playback timeline`, async ({ page }) => {
+    const media = await rangeServer('tests/fixtures/video-poc.mp4', false);
+    const grant = Promise.withResolvers<void>();
+    try {
+      if (role === 'player') {
+        await page.addInitScript(() => {
+          const play = HTMLMediaElement.prototype.play;
+          let first = true;
+          HTMLMediaElement.prototype.play = function () {
+            if (!first) return play.call(this);
+            first = false;
+            return Promise.reject(new DOMException('Autoplay requires interaction.', 'NotAllowedError'));
+          };
+        });
+      }
+      await setup(page, media.origin, 6000, false, role, { startMs: 4700, endMs: 5600 });
+      await page.route(`**${base}/${match}/recordings/${first}/playback`, async (route) => {
+        await grant.promise;
+        await route.fulfill({ json: { url: `${media.origin}/${first}.mp4`, expiresIn: 1800 } });
+      });
+      if (role === 'coach') {
+        await page.getByRole('button', { name: 'More notes' }).click();
+        await page.locator('.note-card').filter({ hasText: 'Watch the space' }).getByRole('button', { name: 'Preview note' }).click();
+      } else {
+        await page.locator('.review-note').filter({ hasText: 'Watch the space' }).click();
+      }
+      const timeline = page.getByLabel('Video position');
+      await expect(timeline).toBeDisabled();
+      await expect(timeline).toHaveAttribute('min', '4.7');
+      await expect(timeline).toHaveAttribute('max', '5.6');
+      await expect(timeline).toHaveValue('4.7');
+      await expect(timeline).toHaveAttribute('aria-valuetext', '00:00:00 of 00:00:00.900');
+      grant.resolve();
+      await expect(timeline).toBeEnabled();
+      await expect(timeline).toHaveValue('4.7');
+      const video = page.getByLabel('Match video', { exact: true });
+      await expect.poll(() => video.evaluate((node: HTMLVideoElement) => node.currentTime)).toBeCloseTo(4.7);
+      await timeline.press('End');
+      await expect(timeline).toHaveValue('5.6');
+      await expect.poll(() => video.evaluate((node: HTMLVideoElement) => node.currentTime)).toBeCloseTo(5.6);
+      await timeline.press('Home');
+      await expect(timeline).toHaveValue('4.7');
+      await page.getByRole('button', { name: 'Play', exact: true }).click();
+      await expect(timeline).toHaveValue('5.6');
+      await expect(timeline).toHaveAttribute('aria-valuetext', '00:00:00.900 of 00:00:00.900');
+      await expect(video).toHaveJSProperty('paused', true);
+    } finally {
+      grant.resolve();
+      await media.close();
+    }
+  });
 }
 
 test('plays manual and automatic highlights, advances full match video, and supports zoom and cancellation', async ({ page, isMobile }) => {
