@@ -13,18 +13,20 @@ const stamp = (seconds: number) => timestamp(Math.floor(Math.max(0, seconds)) * 
 const clipStamp = (seconds: number) => timestamp(Math.round(Math.max(0, seconds) * 10) * 100);
 type Choice = { clip: Clip; noteId?: string; automatic?: boolean };
 
-export function VideoPlayer({ path, recordings, notes = [], mode, initialRecording, initialNote, visibleNotes, onNoteOpened, clipAction, close }: {
+export function VideoPlayer({ path, recordings, notes = [], mode, initialRecording, previewNote, visibleNotes, onNoteOpened, clipAction, close }: {
   path: string; recordings: MatchRecording[]; notes?: Note[]; mode: 'full' | 'highlights' | 'preview';
-  initialRecording?: string | undefined; initialNote?: Note; visibleNotes?: Note[];
+  initialRecording?: string | undefined; previewNote?: Note; visibleNotes?: Note[];
   onNoteOpened?: (note: Note) => void; clipAction?: (note: Note) => ReactNode; close?: () => void;
 }) {
   const video = useRef<HTMLVideoElement>(null);
   const container = useRef<HTMLElement>(null);
   const session = useRef<PlaybackSession | null>(null);
   const current = useRef<Choice | undefined>(undefined);
-  const [choice, setChoice] = useState<Choice | undefined>(() => initialNote
-    ? { clip: { recording: initialNote.recording, start: initialNote.startMs / 1000, end: initialNote.endMs / 1000 } }
-    : initialRecording ? { clip: { recording: initialRecording, start: 0 } } : undefined);
+  const [selection, setChoice] = useState<Choice | undefined>(() => initialRecording
+    ? { clip: { recording: initialRecording, start: 0 } } : undefined);
+  const previewClip = useMemo<Clip | undefined>(() => previewNote
+    ? { recording: previewNote.recording, start: previewNote.startMs / 1000, end: previewNote.endMs / 1000 } : undefined, [previewNote]);
+  const choice: Choice | undefined = previewClip ? { clip: previewClip } : selection;
   const [player, setPlayer] = useState(initialPlayer);
   const [speed, setSpeed] = useState(1);
   const [volume, setVolume] = useState(1);
@@ -77,14 +79,17 @@ export function VideoPlayer({ path, recordings, notes = [], mode, initialRecordi
       applicationApi<SignedVideoUrl>(`${path}/recordings/${encodeURIComponent(recording)}/playback`, { method: 'POST', signal }),
     setPlayer, () => finished());
     session.current = playback;
-    if (initialNote || initialRecording) {
-      const start = { clip: initialNote ? { recording: initialNote.recording, start: initialNote.startMs / 1000, end: initialNote.endMs / 1000 }
-        : { recording: initialRecording!, start: 0 } };
+    if (initialRecording) {
+      const start = { clip: { recording: initialRecording, start: 0 } };
       current.current = start;
       playback.open(start.clip, mode !== 'preview');
     }
     return () => { session.current = null; playback.close(); };
-  }, [path, mode, initialRecording, initialNote]);
+  }, [path, mode, initialRecording]);
+
+  useEffect(() => {
+    if (previewClip) session.current?.open(previewClip, false);
+  }, [path, mode, initialRecording, previewClip]);
 
   useEffect(() => {
     const change = () => setFullscreen(document.fullscreenElement === container.current);
@@ -195,12 +200,12 @@ export function VideoPlayer({ path, recordings, notes = [], mode, initialRecordi
         <div className="flex flex-wrap gap-2">
           <button ref={enter} className="lab-button" onClick={() => void expand()}>Fullscreen</button>
           {close ? <button className="lab-button" onClick={close}>Close preview</button>
-            : active && <button className="lab-button" onClick={stop}>Stop video</button>}
+            : active && !previewNote && <button className="lab-button" onClick={stop}>Stop video</button>}
         </div>
       </div>
       <VideoViewport videoRef={video} active={!!active} recording={active?.id ?? ''} immersive={immersive}
         controlsHidden={hidden} onActivity={onActivity} toggleControls={toggleControls}>
-        {mode !== 'highlights' && <label className="lab-label video-setting">Video<select className="lab-input max-w-full" value={active?.id ?? ''}
+        {mode !== 'highlights' && !previewNote && <label className="lab-label video-setting">Video<select className="lab-input max-w-full" value={active?.id ?? ''}
           onChange={(event) => choose({ clip: { recording: event.target.value, start: 0 } }, mode !== 'preview')}>
           <option value="" disabled>Select a video</option>
           {recordings.map((recording) => <option key={recording.id} value={recording.id}>{recording.title}</option>)}

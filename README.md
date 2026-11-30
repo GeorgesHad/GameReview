@@ -82,6 +82,12 @@ As a team admin, open **Members → Manage → Change username** for an active p
 
 In **GitHub Actions → Apply Supabase migrations**, select `develop` and run with **Apply** unchecked. Review the plan, then run with **Apply** checked and verify `20261130008000` appears in both migration history columns. After DEV deploys, rename a test player, sign out, and verify sign-in with the new username and existing password. Check that the old username is rejected and the player retains their category access. Provisioning a new account with a former username can still conflict with its original internal Auth address.
 
+## Review match notes as a coach
+
+Open **Analysis notes → Preview note** to see the clip and feedback together. Use **Previous note** and **Next note** to move through playable notes with the same publication status in the current filtered list. Review follows recording order and then timestamp. On narrow screens, the feedback sits below the video and the review buttons stay at the top.
+
+Open **Search & filters** in Analysis notes or Members when you need to narrow the list. The count shows how many filters are applied, and collapsing the controls keeps those filters active. Archived match search, player note filters, and Studio annotation filters also open on demand.
+
 ## Deploy and verify Phase 9 on DEV
 
 1. After the push to `develop`, open **GitHub Actions → Apply Supabase migrations** and choose `develop`. Run with **Apply** unchecked, review the plan, then run with **Apply** checked. Verify `20261130006000` (drafts and note views) and `20261130007000` (Members and category assignments) appear in both history columns. If pending, apply `20261130004000` and `20261130005000` in the same run. Coordinate this with the automatic DEV deployment and pause member and note changes until both jobs finish. Existing notes keep their published visibility, and Phase 9 starts new notes as drafts.

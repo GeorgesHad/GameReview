@@ -101,6 +101,8 @@ test('downloads a standalone note clip directly over bounded ranges and tracks o
     const downloading = page.waitForEvent('download');
     await link.click();
     expect((await downloading).suggestedFilename()).toBe(`Green-Rovers-note-${bounds.startMs}ms.mp4`);
+    await expect(page.getByLabel('Viewing status')).toBeHidden();
+    await page.locator('summary').filter({ hasText: 'Note filters' }).click();
     await page.getByLabel('Viewing status').selectOption('unviewed');
     await note.click();
     await expect(page.getByRole('heading', { name: 'My notes (2)' })).toBeVisible();
@@ -126,7 +128,7 @@ async function setup(page: Page, origin: string, durationMs = 6000, large = fals
     { id: 'note-3', startMs: 1000, endMs: 1600, recording: second, audience: 'category', text: 'Press together' },
     { id: 'note-2', startMs: large ? 220_000 : 2300, endMs: large ? 221_000 : 2900, recording: first, audience: 'assigned', text: 'Late run' },
     { id: 'note-1', startMs: large ? 65_000 : 1000, endMs: large ? 66_000 : 1600, recording: first, audience: 'assigned', text: 'Watch the space', ...noteBounds },
-  ].map((note) => ({ ...note, players: [] }));
+  ].map((note) => ({ ...note, players: [], publication: 'published' }));
 
   await page.route(`${auth}/**`, (route) => {
     const headers = { 'Access-Control-Allow-Origin': 'http://127.0.0.1:4173', 'Access-Control-Allow-Methods': 'GET, OPTIONS',
@@ -167,6 +169,87 @@ async function setup(page: Page, origin: string, durationMs = 6000, large = fals
   await expect(page.getByRole('heading', { name: role === 'coach' ? 'Recordings' : 'My notes (3)' })).toBeVisible();
   return signed;
 }
+
+test('reviews matching drafts alongside the video and moves between them across pages', async ({ page, isMobile }) => {
+  const media = await rangeServer('tests/fixtures/video-poc.mp4', false);
+  try {
+    const signed = await setup(page, media.origin, 6000, false, 'coach');
+    const draft = (id: string, recording: string, startMs: number, text: string) => ({
+      id, recording, startMs, endMs: startMs + 800, text, publication: 'draft',
+      audience: 'assigned', players: [{ id: user.id, name: 'Sam Defender' }],
+    });
+    const firstDraft = draft('draft-1', first, 1000, 'Press from the wing');
+    const nextDraft = draft('draft-2', first, 2000, 'Press from midfield');
+    const unavailable = draft('draft-3', 'unavailable', 2500, 'Press from archived recording');
+    const last = draft('draft-4', second, 3100, 'Press in the second half');
+    const cursors: string[] = [];
+    await page.route((url) => url.pathname === `${base}/${match}/notes`, (route) => {
+      const query = new URL(route.request().url()).searchParams;
+      expect(query.get('q')).toBe('Press');
+      const after = query.get('after');
+      if (!after) return route.fulfill({ json: { items: [
+        firstDraft, { ...nextDraft, id: 'published', text: 'Published press', publication: 'published' }, nextDraft,
+      ], next: nextDraft.id } });
+      expect(query.get('publication')).toBe('draft');
+      cursors.push(after);
+      return route.fulfill({ json: after === nextDraft.id ? { items: [unavailable], next: unavailable.id } : { items: [last], next: null } });
+    });
+
+    const filters = page.locator('summary').filter({ hasText: 'Search & filters' });
+    await expect(page.getByLabel('Search note text')).toBeHidden();
+    await filters.click();
+    await page.getByLabel('Search note text').fill('Press');
+    await page.getByRole('button', { name: 'Filter notes' }).click();
+    const open = page.locator('.note-card').filter({ hasText: firstDraft.text }).getByRole('button', { name: 'Preview note' });
+    await expect(open).toBeVisible();
+    await filters.click();
+    await expect(filters).toContainText('1 active');
+    await open.click();
+    const dialog = page.getByRole('dialog', { name: 'Review draft notes' });
+    const feedback = dialog.getByRole('complementary', { name: 'Note feedback' });
+    const slider = dialog.getByLabel('Video position');
+    const video = dialog.getByLabel('Match video', { exact: true });
+    const previous = dialog.getByRole('button', { name: 'Previous note' });
+    const next = dialog.getByRole('button', { name: 'Next note' });
+    await expect(feedback).toContainText(firstDraft.text);
+    await expect(feedback).toContainText('Sam Defender');
+    await expect(previous).toBeDisabled();
+    await expect(slider).toBeEnabled();
+    await expect(slider).toHaveValue('1');
+    const videoBox = (await video.boundingBox())!;
+    const feedbackBox = (await feedback.boundingBox())!;
+    expect(isMobile ? feedbackBox.y > videoBox.y + videoBox.height : feedbackBox.x > videoBox.x + videoBox.width).toBe(true);
+    await dialog.getByLabel('Speed').selectOption('1.5');
+    await video.evaluate((node) => { node.dataset.original = 'true'; });
+
+    await next.click();
+    await expect(feedback).toContainText(nextDraft.text);
+    await expect(slider).toHaveValue('2');
+    await expect(video).toHaveAttribute('data-original', 'true');
+    expect(signed).toEqual([first]);
+    await next.click();
+    await expect(feedback).toContainText(last.text);
+    await expect(next).toBeDisabled();
+    await expect(slider).toBeEnabled();
+    await expect(slider).toHaveValue('3.1');
+    expect(cursors).toEqual([nextDraft.id, unavailable.id]);
+    expect(signed).toEqual([first, second]);
+    await previous.click();
+    await expect(feedback).toContainText(nextDraft.text);
+    await expect(slider).toBeEnabled();
+    await expect(slider).toHaveValue('2');
+    await expect(dialog.getByLabel('Speed')).toHaveValue('1.5');
+    await dialog.getByRole('button', { name: 'Fullscreen', exact: true }).click();
+    const exit = dialog.getByRole('button', { name: 'Exit fullscreen' });
+    await expect(exit).toBeVisible();
+    await exit.click();
+    await expect(feedback).toContainText(nextDraft.text);
+    await dialog.getByRole('button', { name: 'Close preview' }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(open).toBeFocused();
+    await expect(filters).toContainText('1 active');
+  } finally { await media.close(); }
+});
 
 for (const role of ['player', 'coach'] as const) {
   test(`uses the note range for the ${role} playback timeline`, async ({ page }) => {

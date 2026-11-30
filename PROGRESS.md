@@ -34,6 +34,8 @@ Analysis Studio uses the existing DEV deployment, configuration and database sch
 
 Studio annotations stay over fullscreen and expanded playback through recipient selection, editing, preview, and save or cancel. Player highlights and coach note previews show progress within the note’s range. Physical-browser acceptance remains pending.
 
+Optional search and filter controls collapse and show how many filters are applied. Staff can review draft notes beside the video and move through matching playable notes across pages. [Coach note review](README.md#review-match-notes-as-a-coach)
+
 The DEV Video Lab page and endpoints have been removed. Existing lab objects and reservations retain their storage accounting, with scheduled cleanup for expired uploads.
 
 Adaptive parallel uploads are implemented for new match recordings and restorations. The controlled local simulation covers throughput and request counts. Hosted throughput and Worker CPU under parallel traffic remain to be verified in DEV. [Multipart upload and inactivity behavior](docs/operations.md#multipart-inactivity-and-the-r2-fallback)

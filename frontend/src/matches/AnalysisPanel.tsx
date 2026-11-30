@@ -3,9 +3,10 @@ import type { FormEvent } from 'react';
 import { maxRecordingChanges, parseTimestamp, timestamp } from '../../../shared/contracts/matches';
 import type { MatchDetail, Note, NoteRecipient, NoteRecordingResult, NoteViewingSummary, Page, Player } from '../../../shared/contracts/matches';
 import { applicationApi } from '../application/api';
+import { FilterDisclosure } from '../application/FilterDisclosure';
 import { send } from './api';
 import { CsvPanel } from './CsvPanel';
-import { VideoPlayer } from '../playback/VideoPlayer';
+import { NoteReview } from './NoteReview';
 
 export function AnalysisPanel({ path, match, staff, refresh }: {
   path: string; match: MatchDetail; staff: boolean; refresh: () => void;
@@ -207,9 +208,9 @@ export function AnalysisPanel({ path, match, staff, refresh }: {
         <button className="lab-button" onClick={() => filterPlayer(entry.id)}>{entry.name} — {entry.viewed}/{entry.total}</button>
       </li>)}</ul> : summaryOpen && <p role="status">Loading viewing summary…</p>}
     </details>}
-    {preview && <VideoPlayer key={preview.id} path={path} recordings={targets.filter(({ id }) => id === preview.recording)}
-      mode="preview" initialNote={preview} close={() => setPreview(undefined)} />}
-    <form onSubmit={filters} onReset={resetFilters} className="flex flex-wrap items-end gap-3">
+    {preview && page && <NoteReview key={preview.id} path={path} initial={preview} page={page} filter={filter}
+      recordings={targets} close={() => setPreview(undefined)} />}
+    <FilterDisclosure active={new URLSearchParams(filter).size}><form onSubmit={filters} onReset={resetFilters} className="flex flex-wrap items-end gap-3">
       <label className="lab-label">Filter by video<select name="recording" className="lab-input">
         <option value="">All videos</option>{recordings.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}
       </select></label>
@@ -234,7 +235,7 @@ export function AnalysisPanel({ path, match, staff, refresh }: {
       <label className="lab-label">At timestamp<input name="at" className="lab-input" placeholder="HH:MM:SS" maxLength={12} /></label>
       <button className="lab-button" disabled={busy}>Filter notes</button>
       <button type="reset" className="lab-button" disabled={busy}>Reset filters</button>
-    </form>
+    </form></FilterDisclosure>
     {staff && !!visible.length && (match.status !== 'archived' || !!targets.length) && <div className="note-toolbar">
       <div className="flex flex-wrap items-center gap-2">
         <label className="note-check"><input ref={selectAll} type="checkbox" checked={allSelected}
@@ -346,7 +347,9 @@ function NoteForm({ path, players, recordings, note, close, saved }: {
     <label className="flex items-center gap-2"><input type="checkbox" checked={all} onChange={(event) => setAll(event.target.checked)} />All players in this category</label>
     {!all && <fieldset className="space-y-2">
       <legend className="font-semibold">Assigned players</legend>
-      <label className="lab-label">Search players<input className="lab-input" value={search} onChange={(event) => setSearch(event.target.value)} /></label>
+      <FilterDisclosure label="Player search" active={Number(!!term)}>
+        <label className="lab-label">Search players<input className="lab-input" value={search} onChange={(event) => setSearch(event.target.value)} /></label>
+      </FilterDisclosure>
       <div className="max-h-48 space-y-2 overflow-auto">
         {!options.length && !departed.length && <p>No matching players.</p>}
         {options.map((player) => <label key={player.id} className="flex items-center gap-2">

@@ -15,6 +15,9 @@
   .lab-label { @apply flex flex-col gap-1 text-sm font-medium; }
   .lab-link { @apply text-[#c3f27d] underline underline-offset-4; }
   .lab-error { @apply text-sm text-[#ffb187]; }
+  .filter-disclosure > summary {
+    @apply w-fit cursor-pointer rounded-lg border border-emerald-100/25 px-3 py-2.5 text-sm font-medium text-[#daf3bc] hover:bg-emerald-100/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c3f27d];
+  }
 }
 
 @layer components {
@@ -58,6 +61,12 @@
   .note-card[data-selected="true"] { @apply border-[#c3f27d]/70 bg-emerald-100/10; }
   .note-toolbar { @apply space-y-3 rounded-xl border border-emerald-100/20 bg-[#0c1c18] p-3; }
   .note-danger { @apply border-[#ffb187]/60 text-[#ffb187] hover:bg-[#ffb187]/10; }
+  .note-review {
+    @apply m-auto max-w-6xl overflow-y-auto overscroll-contain p-0;
+    width: calc(100% - 1rem);
+    max-height: calc(100dvh - 1rem);
+  }
+  .note-review::backdrop { background: rgb(5 14 11 / 62%); }
   .studio-dialog { @apply m-auto; width: min(32rem, calc(100% - 2rem)); }
   .studio-dialog::backdrop { background: rgb(5 14 11 / 48%); }
   @media (min-width: 64rem) {

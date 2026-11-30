@@ -4,6 +4,7 @@ import { changeMemberCategories, changePlayerUsername, createMember, linkMember,
 import type { Category, Member, Role, RosterPage, Team } from '../../../shared/contracts/accounts';
 import { applicationApi } from './api';
 import { BulkPlayers } from './BulkPlayers';
+import { FilterDisclosure } from './FilterDisclosure';
 import { PlayerPicker } from './PlayerPicker';
 
 const field = (data: FormData, name: string) => String(data.get(name) ?? '');
@@ -26,7 +27,8 @@ export function TeamRoster({ team, userId }: { team: Team; userId: string }) {
   const admin = team.role === 'admin';
   const teamPath = `/teams/${team.id}`;
   const base = `${teamPath}/members`;
-  const categoryFilter = new URLSearchParams(filters).get('category');
+  const appliedFilters = new URLSearchParams(filters);
+  const categoryFilter = appliedFilters.get('category');
   const defaultCategory = team.categories.find((category) => category.id === categoryFilter)?.id ?? team.categories[0]?.id;
 
   useEffect(() => {
@@ -118,13 +120,13 @@ export function TeamRoster({ team, userId }: { team: Team; userId: string }) {
       <button className="lab-button" disabled={busy} onClick={() => setBulk(!bulk)}>Bulk add players</button>
       {admin && <button className="lab-button" disabled={busy} onClick={() => prepare({ action: 'link' })}>Link approved account</button>}
     </div>}
-    <form className="flex flex-wrap items-end gap-3" onSubmit={(event) => {
+    <FilterDisclosure active={appliedFilters.size}><form className="flex flex-wrap items-end gap-3" onSubmit={(event) => {
       event.preventDefault();
       const query = new URLSearchParams();
       new FormData(event.currentTarget).forEach((value, key) => { if (String(value).trim()) query.set(key, String(value).trim()); });
       if (query.toString() === filters) return;
       setPage(undefined); setFilters(query.toString()); setError('');
-    }}>
+    }} onReset={() => { if (filters) { setPage(undefined); setFilters(''); } setError(''); }}>
       <label className="lab-label">Search members<input className="lab-input" name="q" placeholder="Name or username" maxLength={120} /></label>
       <label className="lab-label">Category<select className="lab-input" name="category">
         <option value="">All categories</option>{admin && <option value="unassigned">Unassigned</option>}
@@ -136,7 +138,8 @@ export function TeamRoster({ team, userId }: { team: Team; userId: string }) {
       {admin && <label className="lab-label">Status<select className="lab-input" name="status"><option value="">Any status</option>
         <option value="active">Active</option><option value="inactive">Inactive</option></select></label>}
       <button className="lab-button" disabled={busy}>Apply filters</button>
-    </form>
+      <button type="reset" className="lab-button" disabled={busy}>Reset filters</button>
+    </form></FilterDisclosure>
     {bulk && <BulkPlayers team={team.id} categories={team.categories} current={team.categories.find(({ id }) => id === categoryFilter)?.id}
       close={() => setBulk(false)} finished={() => setRevision((value) => value + 1)} />}
     {picker && <div className="space-y-2">

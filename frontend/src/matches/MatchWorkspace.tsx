@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import type { MatchDetail, MatchMetadata, MatchSummary, Page, RetentionDays, StorageTotals } from '../../../shared/contracts/matches';
 import { applicationApi, ApplicationRequestError } from '../application/api';
+import { FilterDisclosure } from '../application/FilterDisclosure';
 import { RecordingPanel } from './RecordingPanel';
 import { AnalysisPanel } from './AnalysisPanel';
 import { send } from './api';
@@ -70,14 +71,14 @@ function MatchList({ base, team, category, staff, notice }: {
       <button className="lab-button" aria-pressed={archived} disabled={loadingMore} onClick={() => showArchive(true)}>Archived matches</button>
     </div>}
     {staff && <StorageDetails path={`${base}/storage/breakdown`} team={team} category={category} />}
-    {archived && <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => {
+    {archived && <FilterDisclosure label="Search archived matches" active={Number(!!search)}><form className="flex flex-wrap items-end gap-2" onSubmit={(event) => {
       event.preventDefault();
       const term = String(new FormData(event.currentTarget).get('search') ?? '').trim();
       if (term !== search) { setPage(undefined); setError(''); setSearch(term); }
     }}>
       <label className="lab-label">Find archived matches<input className="lab-input" name="search" maxLength={120} defaultValue={search} /></label>
       <button className="lab-button" disabled={loadingMore}>Search</button>
-    </form>}
+    </form></FilterDisclosure>}
     {error && <p className="lab-error" role="alert">{error}</p>}
     {!page ? !error && <p role="status">Loading matches…</p> : page.items.length ? <ul className="divide-y divide-white/15">
       {page.items.map((item) => <li key={item.id} className="flex flex-wrap items-baseline justify-between gap-2 py-3">

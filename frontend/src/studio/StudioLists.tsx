@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { timestamp } from '../../../shared/contracts/matches';
 import type { Player } from '../../../shared/contracts/matches';
+import { FilterDisclosure } from '../application/FilterDisclosure';
 import type { Annotation, Bookmark, StudioSession } from './model';
 
 export function AnnotationList({ session, players, jump, edit, remove }: {
@@ -19,7 +20,7 @@ export function AnnotationList({ session, players, jump, edit, remove }: {
 
   return <section aria-labelledby="studio-notes" className="space-y-3">
     <h3 id="studio-notes" className="text-lg font-semibold">Annotations <span className="text-sm font-normal">({session.annotations.length})</span></h3>
-    {!!session.annotations.length && <div className="grid grid-cols-2 gap-2">
+    {!!session.annotations.length && <FilterDisclosure label="Annotation filters" active={Number(!!recording) + Number(!!recipient)}><div className="grid grid-cols-2 gap-2">
       <label className="lab-label">Filter by recording<select className="lab-input min-w-0" value={recording} onChange={(event) => filterRecording(event.currentTarget.value)}>
         <option value="">All recordings</option>
         {session.recordings.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
@@ -28,7 +29,7 @@ export function AnnotationList({ session, players, jump, edit, remove }: {
         <option value="">All players</option>
         {players.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
       </select></label>
-    </div>}
+    </div></FilterDisclosure>}
     {notes.length ? <ul className="space-y-2">
       {notes.map((note) => {
         const status = states.get(note.id);

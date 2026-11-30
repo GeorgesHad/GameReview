@@ -190,6 +190,7 @@ test('recovers a match upload after reload and appends a previewed CSV without l
   await page.getByRole('button', { name: 'Retry confirmation' }).click();
   await expect(page.getByText('2 notes imported.')).toBeVisible();
 
+  await page.locator('summary').filter({ hasText: 'Search & filters' }).click();
   await page.getByRole('combobox', { name: 'Filter by video' }).selectOption(recording!.id);
   await page.getByRole('button', { name: 'Filter notes' }).click();
   await page.getByRole('checkbox', { name: 'Select all visible notes' }).check();

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { MatchDetail, Note, NoteClipGrant, Page } from '../../../shared/contracts/matches';
 import { ApplicationRequestError, applicationApi } from '../application/api';
+import { FilterDisclosure } from '../application/FilterDisclosure';
 import { VideoPlayer } from '../playback/VideoPlayer';
 
 export function PlayerReview({ path, match }: { path: string; match: MatchDetail }) {
@@ -100,9 +101,9 @@ export function PlayerReview({ path, match }: { path: string; match: MatchDetail
       <button className="lab-button" aria-pressed={mode === 'full'} disabled={!recordings.length} onClick={() => setMode('full')}>Watch match</button>
       <button className="lab-button" aria-pressed={mode === 'highlights'} onClick={() => setMode('highlights')}>Watch my highlights</button>
     </nav>
-    {ordered.length > 0 && <label className="lab-label">Viewing status<select className="lab-input" value={filter}
+    {ordered.length > 0 && <FilterDisclosure active={Number(filter !== 'all')} label="Note filters"><label className="lab-label w-fit">Viewing status<select className="lab-input" value={filter}
       onChange={(event) => setFilter(event.target.value)}><option value="all">All notes</option><option value="unviewed">Unviewed</option>
-      <option value="viewed">Viewed</option></select></label>}
+      <option value="viewed">Viewed</option></select></label></FilterDisclosure>}
     {viewError && <p className="lab-error" role="status">{viewError}</p>}
     {clip && <div className="lab-panel space-y-2" aria-label="Note clip download">
       {clip.error ? <p className="lab-error" role="alert">{clip.error}</p> : clip.ready ? <>
