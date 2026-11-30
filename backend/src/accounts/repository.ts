@@ -14,7 +14,8 @@ const databaseErrors = {
   SELF_MANAGEMENT_FORBIDDEN: [403, 'Ask another authorized coach to update your membership.'],
   LINK_APPROVAL_REQUIRED: [403, 'Ask the owner to approve linking this user to the team.'],
   PASSWORD_RESET_RESTRICTED: [403, 'This account requires its own password change or owner recovery.'],
-  PLAYER_REQUIRED: [409, 'Only players can be deleted from the team.'],
+  PLAYER_REQUIRED: [409, 'This membership cannot be deleted. Check the member’s role and database migration status.'],
+  ADMIN_REMOVAL_FORBIDDEN: [403, 'Admin memberships are protected from deletion.'],
   MEMBER_NOT_FOUND: [404, 'This membership was not found in the selected roster.'],
   CATEGORY_NOT_FOUND: [404, 'This category was not found in the selected team.'],
   CATEGORY_CHANGED: [409, 'This category was renamed. Refresh and review it before deleting.'],
@@ -99,7 +100,7 @@ export class AccountsRepository {
       p_role: member.role, p_active: member.active });
   }
 
-  removeTeamPlayer(team: string, id: string) {
+  removeTeamMember(team: string, id: string) {
     return this.rpc('app_remove_team_player', { p_team: team, p_member: id });
   }
 

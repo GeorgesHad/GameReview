@@ -151,7 +151,7 @@ accountRoutes.patch(`${directory}/:memberId`, authenticate, limitedBody, async (
   return context.body(null, 204);
 });
 accountRoutes.delete(`${directory}/:memberId`, authenticate, async (context) => {
-  await context.get('accounts').removeTeamPlayer(id(context.req.param('teamId')), id(context.req.param('memberId')));
+  await context.get('accounts').removeTeamMember(id(context.req.param('teamId')), id(context.req.param('memberId')));
   return context.body(null, 204);
 });
 accountRoutes.post(roster, authenticate, limitedBody, async (context) => {

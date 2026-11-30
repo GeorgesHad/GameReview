@@ -22,4 +22,4 @@ Phase 7 keeps automatic deployment from direct pushes to `develop`. The existing
 
 Phase 8 requires four forward DEV migrations. Live R2 retry and multi-day uploads, hosted Auth recovery, and physical-device fullscreen checks remain pending. [Phase 8 rollout and acceptance](README.md#deploy-and-verify-phase-8-on-dev)
 
-The Phase 8 player deletion follow-up adds admin-confirmed team removal while retaining historical note references and shared accounts. Live use requires migration `20261130004000`.
+The Phase 8 membership deletion follow-up lets team admins remove players and regular coaches while protecting admin memberships and retaining historical references and shared accounts. Live use requires migrations `20261130004000` and `20261130005000`.

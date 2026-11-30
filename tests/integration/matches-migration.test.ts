@@ -615,7 +615,7 @@ it('renews restoration and DEV lab uploads using the same inactivity policy', as
   expect(await labActivity('reconcile', parts, abandoned!.busy_until)).toBeNull();
 });
 
-it('lets only team admins remove a player while preserving their notes, login and other teams', async () => {
+it('lets team admins remove players and coaches while preserving admin memberships and history', async () => {
   const player = id(210);
   const member = id(211);
   const awayMember = id(212);
@@ -662,9 +662,19 @@ it('lets only team admins remove a player while preserving their notes, login an
   };
   try {
     expect((await remove(coach)).status).toBe(403);
+    expect((await remove(coach, coachM)).status).toBe(403);
     expect((await remove(player)).status).toBe(403);
     expect((await remove(admin, awayMember)).status).toBe(404);
-    expect((await remove(admin, coachM)).status).toBe(409);
+    expect((await remove(admin, adminM)).status).toBe(403);
+    // A stale directory row can still say coach after the target was promoted.
+    await db.query("select app_update_team_member($1,$2,$3,'Coach','admin',true)", [admin, team, coachM]);
+    const protectedAdmin = await remove(admin, coachM);
+    expect(protectedAdmin.status).toBe(403);
+    expect(await protectedAdmin.json()).toMatchObject({ error: { code: 'ADMIN_REMOVAL_FORBIDDEN' } });
+    expect(await sql('select active as value from team_memberships where id=$1', coachM)).toBe(true);
+    await db.query("select app_update_team_member($1,$2,$3,'Coach','coach',true)", [admin, team, coachM]);
+    expect((await remove(admin, coachM)).status).toBe(204);
+    expect((await remove(admin, coachM)).status).toBe(204);
     await db.query("update profiles set password_reset_lease = gen_random_uuid(), password_reset_until = now() + interval '2 minutes' where user_id = $1", [player]);
     expect((await remove(admin)).status).toBe(409);
     await db.query("update profiles set password_reset_lease = null, password_reset_until = null where user_id = $1", [player]);
@@ -680,6 +690,10 @@ it('lets only team admins remove a player while preserving their notes, login an
   await expect(matches(player, match, 'detail')).rejects.toMatchObject({ message: 'MATCH_SCOPE_REQUIRED' });
   await expect(db.query("select app_update_team_member($1,$2,$3,'Departing Player','player',true)", [admin, team, member]))
     .rejects.toMatchObject({ message: 'MEMBER_NOT_FOUND' });
-  expect(await analysis<Note[]>(coach, match, 'list')).toMatchObject([{ id: note.id, players: [{ id: member }] }]);
+  expect(await sql('select active as value from team_memberships where id=$1', adminM)).toBe(true);
+  expect(await sql("select app_me($1) as value", coach)).toMatchObject({ teams: [] });
+  expect(await sql('select active as value from category_memberships where membership_id=$1 and category_id=$2', coachM, category)).toBe(false);
+  await expect(matches(coach, match, 'detail')).rejects.toMatchObject({ message: 'MATCH_SCOPE_REQUIRED' });
+  expect(await analysis<Note[]>(admin, match, 'list')).toMatchObject([{ id: note.id, players: [{ id: member }] }]);
   expect(await sql("select has_function_privilege('authenticated','app_remove_team_player(uuid,uuid,uuid)','EXECUTE') as value")).toBe(false);
 });

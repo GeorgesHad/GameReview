@@ -251,12 +251,12 @@ paths:
         '204': { description: Saved. }
         default: { $ref: '#/components/responses/AccountError' }
     delete:
-      operationId: deleteTeamPlayer
-      summary: Remove a player from the team and its categories as a team admin
-      description: Preserves the shared identity, other team memberships, and historical notes. Repeating the removal succeeds.
+      operationId: deleteTeamMember
+      summary: Remove a player or regular coach from the team and its categories as a team admin
+      description: Admin memberships are protected. Removal preserves the shared identity, other team memberships, and historical notes. Repeating the removal succeeds.
       security: [{ AppBearer: [] }]
       responses:
-        '204': { description: Player removed. }
+        '204': { description: Member removed. }
         default: { $ref: '#/components/responses/AccountError' }
   /api/v1/teams/{teamId}/members/{memberId}/reset-password:
     parameters:

@@ -4,6 +4,8 @@ const uid = '15d1490e-f758-4e1e-bcf2-c2d4fa63bf9d';
 const adminTeam = '8be46735-cf65-4baf-8610-a300114ecf48';
 const coachTeam = '72d1cb35-6df1-4ede-8746-829b9d0b8f5b';
 const candidateId = '82d1cb35-6df1-4ede-8746-829b9d0b8f5b';
+const coachMemberId = '82d1cb35-6df1-4ede-8746-829b9d0b8f5c';
+const peerAdminId = '82d1cb35-6df1-4ede-8746-829b9d0b8f5d';
 const playerTeam = 'a58701af-1f73-44fc-ace0-6d039a5860c3';
 const general = 'df370e04-e410-4999-86c0-e73c014bbbe2';
 const senior = 'f32ccddc-fb82-4ef4-9c00-24c60d3f066b';
@@ -54,21 +56,28 @@ test('protects routes, persists team and session across reload, and signs out', 
     route.fulfill({ json: { used: 0, reserved: 0, cleanup: 0, limit: 250_000_000 } }));
 
   let assigned = false;
-  let deleted = false;
-  let deleteCalls = 0;
-  await page.route(`**/api/v1/teams/${adminTeam}/members/${candidateId}`, async (route) => {
+  const deleted: string[] = [];
+  await page.route(`**/api/v1/teams/${adminTeam}/members/*`, async (route) => {
     expect(route.request().method()).toBe('DELETE');
-    deleteCalls++;
-    deleted = true;
+    const id = new URL(route.request().url()).pathname.split('/').at(-1)!;
+    expect([candidateId, coachMemberId]).toContain(id);
+    deleted.push(id);
     return route.fulfill({ status: 204 });
   });
   await page.route(`**/api/v1/teams/${adminTeam}/members*`, async (route) => {
     const url = new URL(route.request().url());
-    if (!deleted && url.searchParams.get('q') === 'sam' && url.searchParams.get('role') === 'player' &&
+    if (!deleted.includes(candidateId) && url.searchParams.get('q') === 'sam' && url.searchParams.get('role') === 'player' &&
         url.searchParams.get('status') === 'active' && url.searchParams.get('category') === general) {
       return route.fulfill({ json: { members: [{ id: candidateId, userId: candidateId, username: 'sam', displayName: 'Sam Player',
         role: 'player', active: true, categoryIds: [general], canResetPassword: false }], next: null } });
     }
+    const staff = [
+      { id: coachMemberId, userId: coachMemberId, displayName: 'Casey Coach', role: 'coach' },
+      { id: peerAdminId, userId: peerAdminId, displayName: 'Alex Admin', role: 'admin' },
+    ].filter((item) => url.searchParams.get('role') === item.role && !deleted.includes(item.id));
+    if (staff.length) return route.fulfill({
+      json: { members: staff.map((item) => ({ ...item, active: true, categoryIds: [general], canResetPassword: false })), next: null },
+    });
     return route.fulfill({ json: { members: [], next: null } });
   });
   await page.route(`**/api/v1/teams/${coachTeam}/categories/${senior}/members**`, async (route) => {
@@ -112,12 +121,25 @@ test('protects routes, persists team and session across reload, and signs out', 
   await deletePlayer.click();
   await expect(page.getByText(/Remove this player from Green FC and all its categories/)).toBeVisible();
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
-  expect(deleteCalls).toBe(0);
+  expect(deleted).toEqual([]);
   await deletePlayer.click();
   await page.getByRole('button', { name: 'Confirm player deletion' }).click();
   await expect(page.getByText('Sam Player was removed from Green FC.')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Sam Player' })).toHaveCount(0);
-  expect(deleteCalls).toBe(1);
+  expect(deleted).toEqual([candidateId]);
+  await page.getByLabel('Search directory').fill('');
+  await page.getByRole('combobox', { name: 'Role', exact: true }).selectOption('coach');
+  await page.getByRole('button', { name: 'Apply filters' }).click();
+  await page.getByRole('button', { name: 'Delete coach Casey Coach' }).click();
+  await expect(page.getByText(/Remove this coach from Green FC and all its categories/)).toBeVisible();
+  await page.getByRole('button', { name: 'Confirm coach deletion' }).click();
+  await expect(page.getByText('Casey Coach was removed from Green FC.')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Casey Coach' })).toHaveCount(0);
+  expect(deleted).toEqual([candidateId, coachMemberId]);
+  await page.getByRole('combobox', { name: 'Role', exact: true }).selectOption('admin');
+  await page.getByRole('button', { name: 'Apply filters' }).click();
+  await expect(page.getByRole('heading', { name: 'Alex Admin' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Delete/ })).toHaveCount(0);
   await page.getByLabel('Active team').selectOption(coachTeam);
   await expect(page.getByRole('link', { name: 'Team directory' })).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'Categories', exact: true })).toHaveCount(0);
