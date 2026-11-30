@@ -10,7 +10,7 @@ Use the Node 24 version pinned in `.nvmrc`. The runner uses Node's built-in HTTP
 
 | Variable | Purpose |
 | --- | --- |
-| `LOAD_BASE_URL` | HTTP origin only. Default `http://127.0.0.1:8787`. |
+| `LOAD_BASE_URL` | HTTP origin only. Default `http://127.0.0.1:8787`. For an authorized hosted smoke run, use the current `CLOUDFLARE_DEV_BASE_URL` from the deployment settings. |
 | `LOAD_TEAM_ID`, `LOAD_CATEGORY_ID` | Required scoped fixture UUIDs. |
 | `LOAD_MATCH_ID`, `LOAD_RECORDING_ID` | Match UUID required except for `auth`. Optional recording UUID selects the ready recording for notes and playback. |
 | `LOAD_SCENARIO` | One scenario from the table below. Defaults to `auth`. |

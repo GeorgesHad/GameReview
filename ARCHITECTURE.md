@@ -1,6 +1,6 @@
 # Architecture
 
-Football Match Review is a modular monolith. The existing DEV Worker and HTTPS origin serve the live application. The dormant PROD configuration is retained for validation and future use. Cloudflare serves the built Vite assets and routes `/`, `/api` and `/api/*` to Hono before considering the SPA fallback. The root redirects to `/app`. The public `GET /api/v1/health` liveness check returns status and optionally compares a known deploy tag.
+Football Match Review is a modular monolith. The `gamereview` DEV Worker runs on the `sportsfusion` account subdomain. `CLOUDFLARE_DEV_BASE_URL` supplies the origin for the deployment smoke tests. The dormant PROD configuration is retained for validation and future use. Cloudflare serves the built Vite assets and routes `/`, `/api` and `/api/*` to Hono before considering the SPA fallback. The root redirects to `/app`. The public `GET /api/v1/health` liveness check returns status and optionally compares a known deploy tag.
 
 | Location | Responsibility |
 | --- | --- |

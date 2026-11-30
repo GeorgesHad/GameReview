@@ -13,7 +13,7 @@
   "vars": { "APP_ENV": "local" },
   "env": {
     "dev": {
-      "name": "football-match-review-dev",
+      "name": "gamereview",
       "workers_dev": true,
       "preview_urls": false,
       "vars": { "APP_ENV": "dev" },

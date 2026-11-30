@@ -71,8 +71,8 @@ jobs:
           set -o pipefail
           : "${CLOUDFLARE_API_TOKEN:?Missing Cloudflare deployment token}"
           : "${CLOUDFLARE_ACCOUNT_ID:?Missing Cloudflare account ID}"
-          if [[ ! "$BASE_URL" =~ ^https://football-match-review-dev\.[a-z0-9-]+\.workers\.dev$ ]]; then
-            echo 'Configure the HTTPS workers.dev origin for the selected Worker.' >&2
+          if [[ "$BASE_URL" != "https://gamereview.sportsfusion.workers.dev" ]]; then
+            echo 'Set CLOUDFLARE_DEV_BASE_URL to https://gamereview.sportsfusion.workers.dev before deploying.' >&2
             exit 1
           fi
           npx --no-install wrangler deploy --env dev --tag "$GITHUB_SHA" --keep-vars

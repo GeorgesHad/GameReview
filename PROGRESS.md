@@ -33,3 +33,5 @@ Analysis Studio uses the existing DEV deployment, configuration and database sch
 The DEV Video Lab page and endpoints have been removed. Existing lab objects and reservations retain their storage accounting, with scheduled cleanup for expired uploads.
 
 Adaptive parallel uploads are implemented for new match recordings and restorations. The controlled local simulation covers throughput and request counts. Hosted throughput and Worker CPU under parallel traffic remain to be verified in DEV. [Multipart upload and inactivity behavior](docs/operations.md#multipart-inactivity-and-the-r2-fallback)
+
+The DEV deployment targets the renamed `gamereview` Worker on `sportsfusion`. The origin migration uses the existing database and bucket. Dashboard readiness and hosted verification are tracked in the migration checklist. [DEV origin migration](docs/operations.md#dev-origin-migration)

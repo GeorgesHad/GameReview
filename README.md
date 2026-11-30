@@ -24,17 +24,17 @@ The checks need no cloud credentials. The migration tests use embedded PostgreSQ
 
 ## Live deployment
 
-The current Worker, private R2 bucket, Supabase project, credentials and live URL are already provisioned. The following GitHub repository settings are used by the deployment pipeline. Check them if a deploy reports missing credentials.
+The DEV application is served by the `gamereview` Worker on the `sportsfusion` account subdomain. Deployments use the existing private R2 bucket and Supabase project. [Open GameReview](https://gamereview.sportsfusion.workers.dev/app)
 
 | GitHub Actions setting | Value |
 | --- | --- |
 | Secret `CLOUDFLARE_DEV_API_TOKEN` | Existing Worker deployment token from the Cloudflare account. |
 | Variable `CLOUDFLARE_DEV_ACCOUNT_ID` | Existing Cloudflare account ID. |
-| Variable `CLOUDFLARE_DEV_BASE_URL` | Exact HTTPS DEV origin without a trailing slash. |
+| Variable `CLOUDFLARE_DEV_BASE_URL` | `https://gamereview.sportsfusion.workers.dev` |
 | Variables `VIDEO_POC_SUPABASE_URL` and `VIDEO_POC_SUPABASE_PUBLISHABLE_KEY` | Existing public DEV Supabase settings for the browser build. |
 | Secret `SUPABASE_DEV_DB_URL` | Existing PostgreSQL Session pooler URL for manual migrations. |
 
-The PROD Wrangler settings are retained for future use and dry-run validation. GitHub Actions deploys only DEV from `develop`. See the runbook for quota controls, diagnoses and version rollback. [Live DEV operations](docs/operations.md)
+The PROD Wrangler settings are retained for future use and dry-run validation. GitHub Actions deploys only DEV from `develop`. Complete the dashboard checklist before pushing the origin migration. [DEV origin migration](docs/operations.md#dev-origin-migration) · [Live DEV operations](docs/operations.md)
 
 ## Analysis Studio for coaches
 
@@ -79,7 +79,7 @@ Apply DEV migration `20261130005000` through the **Apply Supabase migrations** w
 ## Deploy and verify Phase 9 on DEV
 
 1. After the push to `develop`, open **GitHub Actions → Apply Supabase migrations** and choose `develop`. Run with **Apply** unchecked, review the plan, then run with **Apply** checked. Verify `20261130006000` (drafts and note views) and `20261130007000` (Members and category assignments) appear in both history columns. If pending, apply `20261130004000` and `20261130005000` in the same run. Coordinate this with the automatic DEV deployment and pause member and note changes until both jobs finish. Existing notes keep their published visibility, and Phase 9 starts new notes as drafts.
-2. In **Cloudflare → R2 Object Storage → gamereview → Settings → CORS Policy**, verify the exact DEV origin `https://football-match-review-dev.georgeshadd2.workers.dev` is allowed, `GET` and the `Range` request header are permitted, and `Content-Range` is exposed. The complete policy below also covers existing uploads and playback. Apply it only if the settings differ. Phase 9 reuses the private bucket, Worker configuration, credentials, and Supabase project. [Private R2 buckets](#private-r2-buckets)
+2. In **Cloudflare → R2 Object Storage → gamereview → Settings → CORS Policy**, verify the exact DEV origin `https://gamereview.sportsfusion.workers.dev` is allowed, `GET` and the `Range` request header are permitted, and `Content-Range` is exposed. The complete policy below also covers existing uploads and playback. Apply it only if the settings differ. Phase 9 reuses the private bucket, Worker configuration, credentials, and Supabase project. [Private R2 buckets](#private-r2-buckets)
 3. Sign in as an admin and open **Members** with no global category selected. Check name and username search, role filters, **All categories**, and **Unassigned**. Use **Manage categories** to change more than one assignment in a single save. Sign in as a coach to check their category scope and **Add existing player**. Check that a player has no Members access and an admin cannot remove a peer admin.
 4. Create a draft as one staff member and preview and publish it as another. Check the original creator and publisher on the staff screen and the publisher's name on the player screen. Test a CSV batch as drafts, and check that a published note stays private until the match is published. Open one note as its intended player and refresh. Compare their viewed indicator with the staff recipient list and match summary. Check that loading the list, staff preview, and preparing a download leave viewing status unchanged.
 5. Use **Download clip** on a short published note from a long recording. In browser DevTools, check that bounded requests go directly to the private R2 S3 host and return `206` with an exposed `Content-Range`. Keep signed URLs private. Compare transferred bytes with the recording size, cancel one run, and save and play a second as a standalone MP4. Verify the incident and sound alignment on the devices you support, especially Safari on an actual iPhone or iPad. Include one recording without audio and exercise authorization again after unpublishing the match.
@@ -90,7 +90,7 @@ The downloader copies encoded H.264 and AAC samples in the browser. It can start
 
 Use the existing DEV Supabase project and private R2 bucket for match uploads. Configure the bucket with the exact DEV origin, a multipart lifecycle rule, and bucket-scoped **Object Read & Write** S3 credentials. [Private R2 buckets](#private-r2-buckets)
 
-In **Cloudflare Workers & Pages → football-match-review-dev → Settings → Variables and Secrets**, set these values. The Worker uses the standard account S3 endpoint and existing DEV deploys preserve dashboard variables.
+In **Cloudflare Workers & Pages → gamereview → Settings → Variables and Secrets**, set these values. The Worker uses the standard account S3 endpoint and existing DEV deploys preserve dashboard variables.
 
 | Type | Name | Value |
 | --- | --- | --- |
@@ -109,7 +109,7 @@ New match recordings and restorations upload in parallel using one to ten 32 MiB
 
 ### Diagnose a failed R2 upload
 
-In Cloudflare **Workers & Pages → football-match-review-dev → Observability → Logs**, filter for `event = "r2.operation"` and `requestId` equal to the ID from the `X-Request-ID` response header. For the initial upload, add `operation = "CreateMultipartUpload"`. For failures only, add `outcome = "error"`. Inspect `category`, `stage`, `providerStatus`, `providerCode`, `providerRequestId` or `providerRayId`, `exceptionType`, `reason`, and `durationMs`. Presigning does not contact R2, so its provider fields are empty. For CPU usage, inspect the invocation's `$workers.cpuTimeMs` and `$workers.outcome` separately. The R2 duration is wall time.
+In Cloudflare **Workers & Pages → gamereview → Observability → Logs**, filter for `event = "r2.operation"` and `requestId` equal to the ID from the `X-Request-ID` response header. For the initial upload, add `operation = "CreateMultipartUpload"`. For failures only, add `outcome = "error"`. Inspect `category`, `stage`, `providerStatus`, `providerCode`, `providerRequestId` or `providerRayId`, `exceptionType`, `reason`, and `durationMs`. Presigning does not contact R2, so its provider fields are empty. For CPU usage, inspect the invocation's `$workers.cpuTimeMs` and `$workers.outcome` separately. The R2 duration is wall time.
 
 - `authorization_failure`: check that the access key ID and secret belong to the same R2 key pair and that it has **Object Read & Write** access to the DEV bucket. For `SignatureDoesNotMatch`, also check the endpoint and signed headers.
 - `bucket_not_found` or `unexpected_redirect`: verify the exact bucket name, account ID, and the bucket's S3 endpoint in Cloudflare. Compare the result with the standard account S3 endpoint.
@@ -129,7 +129,7 @@ A failed start releases its reservation when signing or request setup failed bef
    | `20261129100000` | Manual notes, player visibility and atomic CSV import |
 
    The workflow uses the existing `SUPABASE_DEV_DB_URL` secret. Apply forward migrations without resetting DEV. Wait for the migration run and Worker deployment to succeed before opening **Matches**. If deployment finishes first, match calls may return `MATCH_DATABASE_FAILED` until the migrations finish.
-2. Keep `R2_BUCKET_NAME=gamereview` on `football-match-review-dev`. Reuse its existing Supabase settings and bucket-scoped `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, and `R2_SECRET_ACCESS_KEY`. Keep the bucket private. The existing CORS policy must allow the exact DEV origin, `GET`, `HEAD`, and `PUT`, and expose `ETag` for upload and the documented range response headers for native preview. Keep the incomplete multipart lifecycle rule enabled. No new Worker binding, secret, bucket or plan is required.
+2. Keep `R2_BUCKET_NAME=gamereview` on `gamereview`. Reuse its existing Supabase settings and bucket-scoped `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, and `R2_SECRET_ACCESS_KEY`. Keep the bucket private. The existing CORS policy must allow the exact DEV origin, `GET`, `HEAD`, and `PUT`, and expose `ETag` for upload and the documented range response headers for native preview. Keep the incomplete multipart lifecycle rule enabled. No new Worker binding, secret, bucket or plan is required.
 3. Keep the current `VIDEO_POC_LIMIT_BYTES` value. The default is `250000000` bytes. Match keys use `recordings/`. Pending cleanup and historical lab objects count toward the same limit. See the runbook for an optional owner-controlled cap of up to `9500000000` bytes and provider headroom checks. [Cost and usage](docs/operations.md#cost-and-usage)
 4. On the deployed `/app`, sign in as an authorized coach or admin and create a disposable draft in a category. Upload two compatible MP4s. To verify multiple parts under the DEV cap, use a file larger than 32 MiB. Interrupt an upload, reload, and select the same file using **Resume upload**. Check that the browser sends bytes only to private R2 and that only missing or incorrectly sized parts are sent again. Use **Preview video** to test native seeking and inspect the R2 range responses. Unfinished uploads expire after 24 hours without newly confirmed part progress. They reserve storage until provider cleanup is confirmed. A timed-out operation can retain a three-minute lease before retry is available.
 5. Download the roster, recording references, and sample CSV from **Analysis notes → Import analysis**. Use the supplied membership UUIDs and map video references to available recordings. Preview valid and invalid rows, confirm the valid import, and add a manual note. Rename and reorder recordings. Verify the notes still point to their original timeline. Publish, verify visibility as assigned and unassigned players, then unpublish and verify new player reads and playback URL requests are denied. Previously issued R2 URLs may work until their 30-minute expiry or object deletion.
@@ -164,7 +164,7 @@ The Phase 5 navigation and layout follow-up ships with the regular Worker deploy
 ## Deploy and verify Phase 6 on DEV
 
 1. Let the `develop` deployment workflow build the Worker. Run **Apply Supabase migrations** on `develop`, review the plan with **Apply** unchecked, then rerun with **Apply** checked. Verify versions `20261129130000` (lifecycle and accounting), `20261129140000` (scoped match and upload routes), `20261129150000` (DEV lab accounting), and `20261129160000` (authorized storage breakdown) in the resulting history. The feature is ready when both the Worker and migrations are current.
-2. Keep the existing private `gamereview` bucket, scoped R2 credentials, Supabase project and CORS policy. Confirm **Workers & Pages → football-match-review-dev → Triggers** lists `7 * * * *` after deployment. The schedule uses UTC.
+2. Keep the existing private `gamereview` bucket, scoped R2 credentials, Supabase project and CORS policy. Confirm **Workers & Pages → gamereview → Triggers** lists `7 * * * *` after deployment. The schedule uses UTC.
 3. Use a disposable match with two test videos and personal and shared notes. Publish with **Until manually archived** to confirm the default has no date. Choose a 7-, 14-, or 30-day availability period. Check the displayed archive date, change it, and cancel it while published. Confirm ordinary player access while the match is live.
 4. Use **Archive match** and confirm. The player list, direct match and new playback requests should stop immediately. A previously issued URL may work until expiration or object deletion. As staff, find the match via **Archived matches** and verify original metadata, notes, and player assignments. Check the known test objects in R2 and the storage totals. **Retry cleanup** is available if an object still awaits disposal.
 5. Try restoring a same-size modified file and then the exact original under a different filename. Interrupt and resume one restore. Verify that the first restored video remains stored while the second is pending, that the notes keep their timelines, and that players remain blocked. Test **Cancel restoration** on a disposable attempt. Restore both videos and explicitly select **Publish match again** with a new availability period.
@@ -241,12 +241,12 @@ Use these reference instructions for the existing live resources. Routine deploy
 
 1. In Cloudflare **R2 Object Storage**, open the existing private Standard bucket `gamereview`. Keep public development URLs and custom domains disabled.
 2. In R2 **Manage API tokens**, use **Object Read & Write** S3 credentials scoped to `gamereview`. Rotate them if they are compromised. Retain the S3 account endpoint, bucket name, access key ID and secret access key securely. The app deployment token serves a separate purpose.
-3. In the bucket's **Settings → CORS Policy**, use the exact live DEV origin. The signing integration may require additional signed request headers. Add them explicitly if the DEV POC verifies that need.
+3. In the bucket's **Settings → CORS Policy**, use the exact live DEV origin. Preserve the request and response headers required for direct uploads, playback and note clip extraction.
 
    ```json
    [
      {
-       "AllowedOrigins": ["https://football-match-review-dev.<subdomain>.workers.dev"],
+       "AllowedOrigins": ["https://gamereview.sportsfusion.workers.dev"],
        "AllowedMethods": ["GET", "HEAD", "PUT"],
        "AllowedHeaders": ["Content-Type", "Range"],
        "ExposeHeaders": ["ETag", "Accept-Ranges", "Content-Range", "Content-Length"],
