@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import type { Context, MiddlewareHandler } from 'hono';
 import type { ZodMiniType } from 'zod/mini';
-import { assignPlayer, bulkPlayer, bulkPlayerNames, changeMemberCategories, createMember, directorySearch, entityId, linkMember, resetPassword, rosterSearch, saveCategory, signIn, updateMember, updateProfile } from '../../../shared/contracts/accounts';
+import { assignPlayer, bulkPlayer, bulkPlayerNames, changeMemberCategories, changePlayerUsername, createMember, directorySearch, entityId, linkMember, resetPassword, rosterSearch, saveCategory, signIn, updateMember, updateProfile } from '../../../shared/contracts/accounts';
 import { ApiError } from '../error';
 import type { AppEnv } from '../types';
 import { AccountsRepository } from './repository';
@@ -147,6 +147,11 @@ accountRoutes.patch(`${directory}/:memberId`, authenticate, limitedBody, async (
 accountRoutes.patch(`${directory}/:memberId/category-assignments`, authenticate, limitedBody, async (context) => {
   const { add, remove } = await input(context, changeMemberCategories);
   await context.get('accounts').changeMemberCategories(id(context.req.param('teamId')), id(context.req.param('memberId')), add, remove);
+  return context.body(null, 204);
+});
+accountRoutes.patch(`${directory}/:memberId/username`, authenticate, limitedBody, async (context) => {
+  const { username } = await input(context, changePlayerUsername);
+  await context.get('accounts').changePlayerUsername(id(context.req.param('teamId')), id(context.req.param('memberId')), username);
   return context.body(null, 204);
 });
 accountRoutes.delete(`${directory}/:memberId`, authenticate, async (context) => {

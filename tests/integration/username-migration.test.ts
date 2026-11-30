@@ -33,6 +33,8 @@ beforeAll(async () => {
     values ($1,$2,$4,true),($1,$2,$5,false),($1,$3,$5,true),($1,$3,$6,true)`, [club, adult, junior, coachMember, firstMember, secondMember]);
   await migration('20261129050000_usernames_and_team_search.sql');
   await migration('20261130001000_bulk_players.sql');
+  await migration('20261130004000_remove_team_players.sql');
+  await migration('20261130008000_player_username_changes.sql');
   await db.query("insert into auth.users values ($1,'user-new-name@login.gamereview.invalid',$2)", [newcomer, hash]);
   await db.exec("alter table auth.users add column raw_app_meta_data jsonb default '{}'");
 }, 25_000);
@@ -83,6 +85,50 @@ it('claims a normalized username globally during provisioning and keeps the exis
   expect(await scalar('select count(*)::int as value from team_memberships where user_id = $1', newcomer)).toBe(0);
   expect(await scalar("select app_create_roster_account($1,$2,$3,$4,'New player','player',' New-Name ') as value", admin, club, adult, newcomer)).toBeTypeOf('string');
   expect(await scalar("select app_login_identity('NEW-NAME') as value")).toMatchObject({ userId: newcomer });
+});
+
+it('lets a team admin rename an eligible player’s login without changing the player identity', async () => {
+  const authUser = id(115);
+  const email = 'user-before-rename@login.gamereview.invalid';
+  await db.query('insert into auth.users(id,email,encrypted_password) values ($1,$2,$3)', [authUser, email, hash]);
+  const member = await scalar<string>(
+    "select app_create_roster_account($1,$2,$3,$4,'Rename Player','player','before-rename') as value", admin, club, adult, authUser);
+  const rename = (actor: string, target: string | undefined, name: string) =>
+    db.query('select app_change_player_username($1,$2,$3,$4)', [actor, club, target, name]);
+
+  await expect(rename(coach, member, 'new-login')).rejects.toMatchObject({ message: 'COACH_MANAGEMENT_REQUIRED' });
+  await expect(rename(first, member, 'new-login')).rejects.toMatchObject({ message: 'COACH_MANAGEMENT_REQUIRED' });
+  await expect(rename(admin, coachMember, 'new-login')).rejects.toMatchObject({ message: 'USERNAME_CHANGE_RESTRICTED' });
+  await expect(rename(admin, adminMember, 'new-login')).rejects.toMatchObject({ message: 'USERNAME_CHANGE_RESTRICTED' });
+  await expect(rename(admin, firstMember, 'new-login')).rejects.toMatchObject({ message: 'USERNAME_CHANGE_RESTRICTED' });
+  await expect(rename(admin, secondMember, 'new-login')).rejects.toMatchObject({ message: 'USERNAME_CHANGE_RESTRICTED' });
+  await expect(rename(admin, outsideMember, 'new-login')).rejects.toMatchObject({ message: 'MEMBER_NOT_FOUND' });
+  await expect(rename(admin, member, 'not valid')).rejects.toMatchObject({ message: 'INVALID_INPUT' });
+  await expect(rename(admin, member, ' OwNeR ')).rejects.toMatchObject({ message: 'USERNAME_TAKEN' });
+  expect(await scalar("select app_login_identity('before-rename') as value")).toEqual({ userId: authUser, email });
+
+  const lease = await scalar<{ lease: string }>('select app_begin_password_reset($1,$2,null,$3) as value', admin, club, member);
+  await expect(rename(admin, member, 'new-login')).rejects.toMatchObject({ message: 'PASSWORD_RESET_PENDING' });
+  await db.query('select app_finish_password_reset($1,$2)', [authUser, lease?.lease]);
+
+  await db.exec('set role authenticated');
+  try {
+    await expect(rename(admin, member, 'new-login')).rejects.toMatchObject({ code: '42501' });
+  } finally { await db.exec('reset role'); }
+  await db.exec('set role service_role');
+  try {
+    await rename(admin, member, ' NEW-Login ');
+    await rename(admin, member, 'new-login');
+  } finally { await db.exec('reset role'); }
+
+  expect(await scalar("select app_login_identity('new-login') as value")).toEqual({ userId: authUser, email });
+  expect(await scalar("select app_login_identity('before-rename') as value")).toBeNull();
+  expect(await scalar('select encrypted_password as value from auth.users where id = $1', authUser)).toBe(hash);
+  expect(await scalar('select id as value from team_memberships where user_id = $1 and team_id = $2', authUser, club)).toBe(member);
+  expect(await scalar('select app_category_access($1,$2,$3) as value', authUser, club, adult)).toBe(true);
+
+  await db.query("insert into team_memberships(team_id,user_id,role,active) values ($1,$2,'player',false)", [otherClub, authUser]);
+  await expect(rename(admin, member, 'shared-login')).rejects.toMatchObject({ message: 'USERNAME_CHANGE_RESTRICTED' });
 });
 
 it('checks names, recovers a tagged Auth result and assigns existing players without changing their passwords', async () => {

@@ -76,6 +76,12 @@ As a team admin, open **Members → Manage → Remove from team** on a player or
 
 Apply DEV migration `20261130005000` through the **Apply Supabase migrations** workflow on `develop`. The workflow also applies its prerequisite `20261130004000` if it is pending.
 
+### Change a player’s username
+
+As a team admin, open **Members → Manage → Change username** for an active player whose account is managed exclusively by your team. Enter a unique username and select **Save username**. The player signs in with the new username and their existing password. Share the new username with them before their next sign-in.
+
+In **GitHub Actions → Apply Supabase migrations**, select `develop` and run with **Apply** unchecked. Review the plan, then run with **Apply** checked and verify `20261130008000` appears in both migration history columns. After DEV deploys, rename a test player, sign out, and verify sign-in with the new username and existing password. Check that the old username is rejected and the player retains their category access. Provisioning a new account with a former username can still conflict with its original internal Auth address.
+
 ## Deploy and verify Phase 9 on DEV
 
 1. After the push to `develop`, open **GitHub Actions → Apply Supabase migrations** and choose `develop`. Run with **Apply** unchecked, review the plan, then run with **Apply** checked. Verify `20261130006000` (drafts and note views) and `20261130007000` (Members and category assignments) appear in both history columns. If pending, apply `20261130004000` and `20261130005000` in the same run. Coordinate this with the automatic DEV deployment and pause member and note changes until both jobs finish. Existing notes keep their published visibility, and Phase 9 starts new notes as drafts.

@@ -35,6 +35,26 @@ function outbound(fetch: ReturnType<typeof provider>, index: number) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('protected team API', () => {
+  it('changes a player username using the verified actor and only the normalized alias', async () => {
+    const path = `/api/v1/teams/${team}/members/${member}/username`;
+    const fetch = provider(verified(), ok());
+    expect((await app.request(path, { method: 'PATCH' }, env)).status).toBe(401);
+    expect((await request(path, 'PATCH', { username: ' Player_New ' })).status).toBe(204);
+    expect(outbound(fetch, 1)).toMatchObject({ path: '/rest/v1/rpc/app_change_player_username',
+      body: { p_actor: actor, p_team: team, p_member: member, p_username: 'player_new' } });
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('rejects malformed username changes and reports name conflicts', async () => {
+    const path = `/api/v1/teams/${team}/members/${member}/username`;
+    const fetch = provider(verified(), verified(), rejected('USERNAME_TAKEN', 409));
+    expect((await request(path, 'PATCH', { username: 'bad name', role: 'admin' })).status).toBe(422);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    const collision = await request(path, 'PATCH', { username: 'taken' });
+    expect(collision.status).toBe(409);
+    expect(await collision.json()).toMatchObject({ error: { code: 'USERNAME_TAKEN' } });
+  });
+
   it('denies missing, expired and anonymous credentials and uses a verified identity for the account query', async () => {
     const account = { userId: actor, username: 'lead', displayName: 'Admin', teams: [{ id: team, name: 'My team', role: 'admin', categories: [{ id: category, name: 'Senior' }] }] };
     const fetch = provider(verified(), Response.json(account));

@@ -26,6 +26,8 @@ Phase 8 requires four forward DEV migrations. Live R2 retry and multi-day upload
 
 The Phase 8 membership deletion follow-up lets team admins remove players and regular coaches while protecting admin memberships and retaining historical references and shared accounts. Live use requires migrations `20261130004000` and `20261130005000`.
 
+Team admins can change usernames for active, club-managed player accounts. Hosted use requires migration `20261130008000` and a live sign-in check. [Username change rollout](README.md#change-a-players-username)
+
 Phase 9 needs DEV migrations `20261130006000` and `20261130007000`, plus verification that R2 exposes `Content-Range` to the DEV origin. Local extraction of a 4.76-second note from an 87,696,356-byte synthetic H.264 recording transferred 2,228,224 bytes. An AAC sample transferred 786,432 of 5,445,225 bytes and produced a playable clip with both tracks starting at zero. Live R2 authorization, device memory use, and physical mobile browser behavior remain to be verified. [Phase 9 DEV checklist](README.md#deploy-and-verify-phase-9-on-dev)
 
 Analysis Studio uses the existing DEV deployment, configuration and database schema. Verify a disposable live draft submission and physical-browser playback and fullscreen with representative local recordings. [Studio usage and acceptance](README.md#analysis-studio-for-coaches)

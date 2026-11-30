@@ -51,6 +51,7 @@ test('protects routes, persists team and session across reload, and signs out', 
 
   let assigned = false;
   let submittedAssignments = false;
+  let playerUsername = 'sam';
   const deleted: string[] = [];
   await page.route(`**/api/v1/teams/${adminTeam}/members/*`, async (route) => {
     expect(route.request().method()).toBe('DELETE');
@@ -63,8 +64,8 @@ test('protects routes, persists team and session across reload, and signs out', 
     const url = new URL(route.request().url());
     if (!deleted.includes(candidateId) && url.searchParams.get('q') === 'sam' && url.searchParams.get('role') === 'player' &&
         url.searchParams.get('status') === 'active' && url.searchParams.get('category') === general) {
-      return route.fulfill({ json: { members: [{ id: candidateId, userId: candidateId, username: 'sam', displayName: 'Sam Player',
-        role: 'player', active: true, categoryIds: submittedAssignments ? [general, senior] : [general], canResetPassword: false }], next: null } });
+      return route.fulfill({ json: { members: [{ id: candidateId, userId: candidateId, username: playerUsername, displayName: 'Sam Player',
+        role: 'player', active: true, categoryIds: submittedAssignments ? [general, senior] : [general], canResetPassword: true }], next: null } });
     }
     const staff = [
       { id: coachMemberId, userId: coachMemberId, displayName: 'Casey Coach', role: 'coach' },
@@ -78,6 +79,12 @@ test('protects routes, persists team and session across reload, and signs out', 
   await page.route(`**/api/v1/teams/${adminTeam}/members/${candidateId}/category-assignments`, (route) => {
     expect(route.request().postDataJSON()).toEqual({ add: [senior], remove: [] });
     submittedAssignments = true;
+    return route.fulfill({ status: 204 });
+  });
+  await page.route(`**/api/v1/teams/${adminTeam}/members/${candidateId}/username`, (route) => {
+    expect(route.request().method()).toBe('PATCH');
+    expect(route.request().postDataJSON()).toEqual({ username: 'sam-renamed' });
+    playerUsername = 'sam-renamed';
     return route.fulfill({ status: 204 });
   });
   await page.route(`**/api/v1/teams/${coachTeam}/members*`, (route) => route.fulfill({ json: { members: [], next: null } }));
@@ -123,6 +130,15 @@ test('protects routes, persists team and session across reload, and signs out', 
   await page.getByRole('button', { name: 'Save category assignments' }).click();
   await expect(page.getByText(/@sam.*General, Senior/)).toBeVisible();
   expect(submittedAssignments).toBe(true);
+  await page.getByRole('button', { name: 'Change username' }).click();
+  await expect(page.getByLabel('New username')).toHaveValue('sam');
+  await page.getByLabel('New username').fill('not valid');
+  await page.getByRole('button', { name: 'Save username' }).click();
+  await expect(page.getByRole('alert')).toContainText('Use 3–48 letters');
+  await page.getByLabel('New username').fill('SAM-Renamed');
+  await page.getByRole('button', { name: 'Save username' }).click();
+  await expect(page.getByRole('status')).toContainText('Username updated.');
+  await expect(page.getByText(/@sam-renamed.*General, Senior/)).toBeVisible();
   const deletePlayer = page.getByRole('button', { name: 'Delete player Sam Player' });
   await deletePlayer.click();
   await expect(page.getByText(/Remove this player from Green FC and all its categories/)).toBeVisible();
@@ -137,6 +153,7 @@ test('protects routes, persists team and session across reload, and signs out', 
   await page.getByRole('combobox', { name: 'Role', exact: true }).selectOption('coach');
   await page.getByRole('button', { name: 'Apply filters' }).click();
   await page.locator('summary[aria-label="Manage Casey Coach"]').click();
+  await expect(page.getByRole('button', { name: 'Change username' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Delete coach Casey Coach' }).click();
   await expect(page.getByText(/Remove this coach from Green FC and all its categories/)).toBeVisible();
   await page.getByRole('button', { name: 'Confirm removal from team' }).click();

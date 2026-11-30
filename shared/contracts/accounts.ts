@@ -15,6 +15,7 @@ export const createMember = z.strictObject({ displayName, username, password, ro
 export const linkMember = z.strictObject({ displayName, userId: entityId });
 export const updateMember = z.strictObject({ displayName, role: membershipRole, active: z.boolean() });
 export const resetPassword = z.strictObject({ password });
+export const changePlayerUsername = z.strictObject({ username });
 export const assignPlayer = z.strictObject({ memberId: entityId });
 export const rosterSearch = z.strictObject({ q: z.optional(search), after: z.optional(entityId) });
 export const directorySearch = z.strictObject({

@@ -284,6 +284,27 @@ paths:
       responses:
         '204': { description: Assignments updated. }
         default: { $ref: '#/components/responses/AccountError' }
+  /api/v1/teams/{teamId}/members/{memberId}/username:
+    parameters:
+      - $ref: '#/components/parameters/TeamId'
+      - $ref: '#/components/parameters/MemberId'
+    patch:
+      operationId: changePlayerUsername
+      summary: Change the sign-in username of an active player account managed by the team
+      security: [{ AppBearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [username]
+              properties:
+                username: { $ref: '#/components/schemas/Username' }
+      responses:
+        '204': { description: Username updated. }
+        default: { $ref: '#/components/responses/AccountError' }
   /api/v1/teams/{teamId}/members/{memberId}/reset-password:
     parameters:
       - $ref: '#/components/parameters/TeamId'

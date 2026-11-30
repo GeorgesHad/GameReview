@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
-import { changeMemberCategories, createMember, linkMember, minimumPasswordLength, resetPassword, updateMember, updateProfile } from '../../../shared/contracts/accounts';
+import { changeMemberCategories, changePlayerUsername, createMember, linkMember, minimumPasswordLength, resetPassword, updateMember, updateProfile } from '../../../shared/contracts/accounts';
 import type { Category, Member, Role, RosterPage, Team } from '../../../shared/contracts/accounts';
 import { applicationApi } from './api';
 import { BulkPlayers } from './BulkPlayers';
@@ -8,9 +8,10 @@ import { PlayerPicker } from './PlayerPicker';
 
 const field = (data: FormData, name: string) => String(data.get(name) ?? '');
 export const roles: Record<Role, string> = { player: 'Player', coach: 'Coach', admin: 'Admin' };
-type Form = { action: 'create' | 'link' } | { action: 'edit' | 'reset' | 'delete' | 'assign'; member: Member };
+type Form = { action: 'create' | 'link' } | { action: 'edit' | 'reset' | 'username' | 'delete' | 'assign'; member: Member };
 const actions = { create: 'Create account', link: 'Link approved account', edit: 'Save member', reset: 'Confirm password reset',
-  assign: 'Save category assignments', delete: 'Confirm removal from team' };
+  username: 'Save username', assign: 'Save category assignments', delete: 'Confirm removal from team' };
+const usernameHelp = 'Use 3–48 letters, numbers, hyphens, or underscores. Start with a letter or number.';
 
 export function TeamRoster({ team, userId }: { team: Team; userId: string }) {
   const [filters, setFilters] = useState('');
@@ -78,6 +79,12 @@ export function TeamRoster({ team, userId }: { team: Team; userId: string }) {
         : updateProfile.parse({ displayName }) }; break;
       case 'reset': request = { path: `${admin ? memberPath : scopedMember}/reset-password`, method: 'POST',
         body: resetPassword.parse({ password: field(data, 'password') }) }; break;
+      case 'username': {
+        const parsed = changePlayerUsername.safeParse({ username: field(data, 'username') });
+        if (!parsed.success) { setError(usernameHelp); return; }
+        request = { path: `${memberPath}/username`, method: 'PATCH', body: parsed.data };
+        break;
+      }
       case 'delete': request = { path: memberPath, method: 'DELETE' }; break;
       case 'assign': {
         const selected = data.getAll('assignments').map(String);
@@ -93,7 +100,8 @@ export function TeamRoster({ team, userId }: { team: Team; userId: string }) {
       await applicationApi(request.path, { method: request.method, ...(request.body && { body: JSON.stringify(request.body) }) });
       if (current.action === 'delete') setPage((value) => value && { ...value, members: value.members.filter((entry) => entry.id !== member?.id) });
       complete(current.action === 'delete' ? `${member?.displayName} was removed from ${team.name}.`
-        : current.action === 'reset' ? 'Password reset. Share the new password privately.' : 'Members updated.');
+        : current.action === 'reset' ? 'Password reset. Share the new password privately.'
+        : current.action === 'username' ? 'Username updated. Share the new username with the player.' : 'Members updated.');
     } catch (cause) { setError((cause as Error).message); }
     finally {
       const password = event.target instanceof HTMLFormElement && event.target.elements.namedItem('password');
@@ -155,6 +163,8 @@ export function TeamRoster({ team, userId }: { team: Team; userId: string }) {
           <div className="flex flex-wrap gap-2">
             <button className="lab-button" disabled={busy} onClick={() => prepare({ action: 'edit', member })}>Edit details</button>
             {member.canResetPassword && <button className="lab-button" disabled={busy} onClick={() => prepare({ action: 'reset', member })}>Reset password</button>}
+            {admin && member.role === 'player' && member.canResetPassword && member.username !== null &&
+              <button className="lab-button" disabled={busy} onClick={() => prepare({ action: 'username', member })}>Change username</button>}
             {member.active && member.role !== 'admin' && !!team.categories.length && <button className="lab-button" disabled={busy}
               onClick={() => prepare({ action: 'assign', member })}>Manage categories</button>}
             {admin && member.role !== 'admin' && <button className="lab-button note-danger" disabled={busy}
@@ -191,6 +201,11 @@ function MemberForm({ team, form, admin, busy, defaultCategory, close, save }: {
     {form.action === 'create' && <>
       <label className="lab-label">Username<input className="lab-input" name="username" autoCapitalize="none" required minLength={3} maxLength={48} /></label>
       {admin && <label className="lab-label">Team role<select className="lab-input" name="role"><option value="player">Player</option><option value="coach">Coach</option></select></label>}
+    </>}
+    {form.action === 'username' && <>
+      <label className="lab-label">New username<input className="lab-input" name="username" defaultValue={form.member.username ?? ''}
+        aria-describedby="new-username-help" autoCapitalize="none" autoComplete="off" spellCheck={false} required minLength={3} maxLength={48} /></label>
+      <p id="new-username-help">{usernameHelp} The player will use the new username with their existing password.</p>
     </>}
     {(form.action === 'create' || form.action === 'reset') && <label className="lab-label">
       {form.action === 'create' ? 'Initial password' : 'New password'}<input className="lab-input" name="password" type="password"

@@ -9,6 +9,7 @@ const databaseErrors = {
   BULK_AUTH_PENDING: [409, 'The sign-in service has not confirmed this account yet. Retry the same row.'],
   INVALID_INPUT: [422, 'Check the fields and try again.'],
   USERNAME_TAKEN: [409, 'That username is already taken. Choose another one.'],
+  USERNAME_CHANGE_RESTRICTED: [403, 'A team admin can change the username of an active player account managed by this team.'],
   ROSTER_SCOPE_REQUIRED: [403, 'You do not have coaching access to this roster.'],
   COACH_MANAGEMENT_REQUIRED: [403, 'An admin of this team is required for this change.'],
   SELF_MANAGEMENT_FORBIDDEN: [403, 'Ask another authorized coach to update your membership.'],
@@ -103,6 +104,10 @@ export class AccountsRepository {
 
   changeMemberCategories(team: string, member: string, add: string[], remove: string[]) {
     return this.rpc('app_change_member_categories', { p_team: team, p_member: member, p_add: add, p_remove: remove });
+  }
+
+  changePlayerUsername(team: string, member: string, username: string) {
+    return this.rpc('app_change_player_username', { p_team: team, p_member: member, p_username: username });
   }
 
   removeTeamMember(team: string, id: string) {
