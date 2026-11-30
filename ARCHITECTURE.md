@@ -58,6 +58,10 @@ Note publication is independent of match publication. Database transactions pres
 
 The player clip endpoint rechecks the note, match, membership, recording generation and published visibility before issuing the existing private R2 GET signature. The browser lazy-loads Mediabunny and validates bounded `206` responses before copying AVC and AAC samples into a temporary MP4. The download is held in memory until replaced or the match is closed. Media stays between the browser and private R2. Worker involvement is authorization and signing. Renewal requires the same recording generation and note boundaries. See the DEV acceptance steps for range CORS and timestamp limits. [Phase 9 DEV checklist](README.md#deploy-and-verify-phase-9-on-dev)
 
+Analysis Studio is a lazy-loaded staff route under the main application. It checks roster access through the existing category membership API before opening scoped browser storage. IndexedDB stores session metadata and submission receipts by authenticated user, team and category. Session revisions guard against stale-tab writes. The Studio gives local Blob URLs to the shared playback transport and viewport, then revokes those URLs on recording switches and unmount. Local file identity and browser metadata checks read bounded data and raw files stay outside IndexedDB.
+
+Annotations and private bookmarks are separate local entities. The CSV serializer accepts only annotations and uses the shared import limits and timestamp contract. Submission resolves available recordings within the category, calls existing CSV preview and import endpoints, and sends only explicit confirmed annotation batches as drafts. Each exact CSV, mapping, import ID and match is committed locally before the request. A lost response leaves an uncertain batch, which is replayed using the server's match-scoped import receipt. Each batch is atomic and multiple batches can finish independently. The server continues to authorize the actor and validate the roster, recording and timestamps on import. [Coach guide](README.md#analysis-studio-for-coaches)
+
 ## Requirements review and decisions to validate
 
 | Issue | Decision or validation gate |

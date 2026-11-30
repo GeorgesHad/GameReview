@@ -31,6 +31,7 @@ export class PlaybackSession {
     private readonly authorize: (recording: string, signal: AbortSignal) => Promise<SignedVideoUrl>,
     private readonly publish: (state: PlayerState) => void,
     private readonly finish: () => void,
+    private readonly options: { local?: boolean } = {},
   ) {}
 
   private update(patch: Partial<PlayerState>) {
@@ -139,7 +140,8 @@ export class PlaybackSession {
         if (this.ready && media.ended) this.complete();
       });
       on('error', () => {
-        if (media.error && !this.recoverExpired()) this.fail('The video could not play. Check your connection and try again.', false);
+        if (media.error && !this.recoverExpired()) this.fail(this.options.local ? 'This browser could not play the selected video. Try an H.264 MP4 with AAC or no audio.'
+          : 'The video could not play. Check your connection and try again.', false);
       });
 
       if (reuse) metadata();
@@ -148,7 +150,7 @@ export class PlaybackSession {
         this.sourceUrl = grant.url;
         media.preload = 'metadata';
         // Put the initial position in the media URL so a compatible browser can seek as soon as it reads metadata.
-        media.src = at > 0 ? `${grant.url}#t=${at}` : grant.url;
+        media.src = at > 0 && !this.options.local ? `${grant.url}#t=${at}` : grant.url;
         media.load();
       }
     } catch (cause) {

@@ -14,6 +14,7 @@
 | 7. Performance and operational readiness | Implemented for the sole live DEV environment. | Local and simulated regression checks, load harness, operational runbook and performance report. Live Worker CPU, R2 bandwidth and grant expiry, and physical-device/PWA acceptance remain pending. |
 | 8. Quality of life | Implemented and checked locally. DEV rollout pending verification. | Category selection and deletion, bulk players, app redirect, immersive fullscreen, upload inactivity and live storage budget persistence. |
 | 9. Members, collaborative analysis and note downloads | Implemented. Hosted migrations and live acceptance are pending. | Shared Members screen, note drafts and publication, first-open status, and standalone MP4 downloads for published player notes. |
+| 9. Analysis Studio | Implemented and covered by automated checks. Hosted and physical-browser acceptance are pending. | Staff-only local analysis sessions, keyboard capture, private bookmarks, CSV export, and retryable submission as match drafts. |
 
 The owner confirmed live DEV testing through Phase 4 and reported smooth playback in Phase 5 testing. The [Phase 5 DEV checklist](README.md#verify-phase-5-on-dev) covers migration, live ranges and device acceptance.
 
@@ -26,3 +27,5 @@ Phase 8 requires four forward DEV migrations. Live R2 retry and multi-day upload
 The Phase 8 membership deletion follow-up lets team admins remove players and regular coaches while protecting admin memberships and retaining historical references and shared accounts. Live use requires migrations `20261130004000` and `20261130005000`.
 
 Phase 9 needs DEV migrations `20261130006000` and `20261130007000`, plus verification that R2 exposes `Content-Range` to the DEV origin. Local extraction of a 4.76-second note from an 87,696,356-byte synthetic H.264 recording transferred 2,228,224 bytes. An AAC sample transferred 786,432 of 5,445,225 bytes and produced a playable clip with both tracks starting at zero. Live R2 authorization, device memory use, and physical mobile browser behavior remain to be verified. [Phase 9 DEV checklist](README.md#deploy-and-verify-phase-9-on-dev)
+
+Analysis Studio uses the existing DEV deployment, configuration and database schema. Verify a disposable live draft submission and physical-browser playback and fullscreen with representative local recordings. [Studio usage and acceptance](README.md#analysis-studio-for-coaches)

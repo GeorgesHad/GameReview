@@ -1,12 +1,12 @@
 import Papa from 'papaparse';
 import { entityId } from '../../../shared/contracts/accounts';
-import { maxCsvBytes, maxImportRecipients, maxImportRows, parseTimestamp } from '../../../shared/contracts/matches';
+import { maxCsvBytes, maxImportRecipients, maxImportRows, noteColumns, parseTimestamp } from '../../../shared/contracts/matches';
 import type { RecordingMapping } from '../../../shared/contracts/matches';
 import { ApiError } from '../error';
 
 const encoder = new TextEncoder();
 
-export const noteColumns = ['Video', 'Start', 'End', 'Players', 'Note'] as const;
+export { noteColumns } from '../../../shared/contracts/matches';
 
 export function exportCsv(fields: readonly string[], data: (string | number)[][]) {
   return Papa.unparse({ fields: [...fields], data }, { escapeFormulae: true });

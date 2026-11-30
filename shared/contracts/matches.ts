@@ -17,6 +17,8 @@ export const retentionInput = z.strictObject({ retentionDays: z.nullable(z.union
 export type RetentionDays = z.infer<typeof retentionInput>['retentionDays'];
 export const restoreInput = z.strictObject({ size: newRecording.shape.size, sha256: newRecording.shape.sha256 });
 export const orderInput = z.strictObject({ ids: z.array(entityId).check(z.maxLength(24)) });
+export const noteColumns = ['Video', 'Start', 'End', 'Players', 'Note'] as const;
+export const maxNoteLength = 4000;
 export const maxCsvBytes = 32_768;
 export const maxImportRows = 50;
 export const maxImportRecipients = 20;
@@ -37,7 +39,7 @@ export const noteInput = z.strictObject({
   endMs: z.int().check(z.minimum(0), z.maximum(86_400_000)),
   audience: z.enum(['assigned', 'category']),
   players: z.array(entityId),
-  text: text(4000),
+  text: text(maxNoteLength),
   publication: z.optional(publication),
 });
 const recordingMapping = z.strictObject({ reference: text(maxCsvBytes), recording: entityId });

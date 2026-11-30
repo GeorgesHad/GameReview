@@ -58,4 +58,9 @@
   .note-card[data-selected="true"] { @apply border-[#c3f27d]/70 bg-emerald-100/10; }
   .note-toolbar { @apply space-y-3 rounded-xl border border-emerald-100/20 bg-[#0c1c18] p-3; }
   .note-danger { @apply border-[#ffb187]/60 text-[#ffb187] hover:bg-[#ffb187]/10; }
+  .studio-dialog { @apply m-auto; width: min(32rem, calc(100% - 2rem)); }
+  .studio-dialog::backdrop { background: rgb(5 14 11 / 48%); }
+  @media (min-width: 64rem) {
+    .studio-dialog { margin-inline-end: 2rem; }
+  }
 }

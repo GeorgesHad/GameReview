@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { lazy, useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { minimumPasswordLength, password } from '../../../shared/contracts/accounts';
@@ -15,6 +15,9 @@ import { categoryPreferenceKey, resolveCategory } from './category-selection';
 
 const overview = '/app';
 const currentPage = window.location.pathname.replace(/\/$/, '');
+const studioRoute = '/app/studio';
+const studioPage = currentPage === studioRoute;
+const AnalysisStudio = lazy(() => import('../studio/AnalysisStudio'));
 const matchId = /^\/app\/matches\/([^/]+)$/.exec(currentPage)?.[1];
 const query = new URLSearchParams(window.location.search);
 const scopeInUrl = query.has('team') || query.has('category');
@@ -31,7 +34,7 @@ export default function Application() {
   }, []);
 
   return (
-    <main className="mx-auto max-w-5xl space-y-6 px-5 py-8 sm:px-10">
+    <main className={`mx-auto space-y-6 px-5 py-8 sm:px-10 ${studioPage ? 'max-w-[106rem]' : 'max-w-5xl'}`}>
       <header className="flex flex-wrap items-center justify-between gap-4">
         <a href="/" className="text-lg font-semibold text-[#daf3bc] hover:underline">Football Match Review</a>
         {session && <button className="lab-button" onClick={() => { window.sessionStorage.removeItem(teamKey); void signOut(); }}>Sign out</button>}
@@ -98,7 +101,7 @@ function Workspace() {
     return () => controller.abort();
   }, [userId]);
 
-  const matchScope = matchId ? linkScope ?? legacyScope : undefined;
+  const matchScope = matchId ? linkScope ?? legacyScope : studioPage ? linkScope : undefined;
   const linkedTeam = account?.teams.find((item) => item.id === matchScope?.teamId);
   const linkedCategory = linkedTeam?.categories.find((item) => item.id === matchScope?.categoryId);
   const restored = !!(matchId && userId && opened?.userId === userId &&
@@ -124,13 +127,14 @@ function Workspace() {
   const coach = team?.role === 'coach' || team?.role === 'admin';
   const admin = team?.role === 'admin';
   const nav = [{ path: overview, label: 'Matches' }, { path: '/app/password', label: 'Account' }];
-  if (coach) nav.splice(1, 0, { path: '/app/members', label: 'Members' });
+  if (coach) nav.splice(1, 0, { path: studioRoute, label: 'Analysis Studio' }, { path: '/app/members', label: 'Members' });
   if (admin) nav.splice(-1, 0, { path: '/app/categories', label: 'Categories' });
   const selectCategory = (id: string) => {
     if (!team || !preference) return;
     window.sessionStorage.setItem(teamKey, team.id);
     window.localStorage.setItem(preference, id);
     if (matchId) window.location.assign(overview);
+    else if (studioPage && scopeInUrl) window.location.assign(studioRoute);
     else {
       setSelected(team.id);
       setChoices((current) => ({ ...current, [team.id]: id }));
@@ -150,8 +154,10 @@ function Workspace() {
                 if (!next) return;
                 window.sessionStorage.setItem(teamKey, next.id);
                 const adminPage = currentPage === '/app/categories';
-                if (matchId || (adminPage && next.role !== 'admin') || (currentPage === '/app/members' && next.role === 'player')) {
+                if (matchId || (adminPage && next.role !== 'admin') || ((studioPage || currentPage === '/app/members') && next.role === 'player')) {
                   window.location.assign(overview);
+                } else if (studioPage && scopeInUrl) {
+                  window.location.assign(studioRoute);
                 } else setSelected(next.id);
               }}>{account.teams.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
             </label>}
@@ -169,6 +175,11 @@ function Workspace() {
         </nav>
       </section>
       {currentPage === '/app/password' ? <><ProfileName name={account.displayName} refreshed={refresh} />{account.username && <PasswordForm username={account.username} />}</>
+        : studioPage && (!coach || (scopeInUrl && !linkedCategory)) ? <section className="lab-panel space-y-2">
+          <h2 className="text-xl font-semibold">Page unavailable</h2><p role="alert">Analysis Studio requires staff access to the selected category.</p>
+        </section>
+        : studioPage && coach && team && category ? <AnalysisStudio key={`${account.userId}:${team.id}:${category.id}`}
+          user={account.userId} team={team.id} category={category.id} />
         : currentPage === '/app/members' && team && coach ? <TeamRoster key={team.id} team={team} userId={account.userId} />
         : currentPage === '/app/categories' && team && admin ? <CategorySettings key={team.id} team={team} refreshed={refresh} />
         : matchId && !linkedCategory ? <section className="lab-panel space-y-3">
