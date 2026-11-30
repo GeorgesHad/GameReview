@@ -10,20 +10,20 @@ describe('Worker health API', () => {
     expect(response.headers.get('cache-control')).toBe('no-store');
     expect(response.headers.get('x-request-id')).toMatch(/^[0-9a-f-]{36}$/);
     expect(healthResponse.parse(await response.json())).toEqual({
-      status: 'ok', environment: 'local', version: null, revision: null,
+      status: 'ok',
     });
   });
 
-  it('reports the bound deployment identity without echoing unrelated bindings', async () => {
+  it('checks the requested deployment tag without returning internal metadata', async () => {
     const log = vi.spyOn(console, 'info').mockImplementation(() => {});
     try {
-      const response = await app.request(`${healthPath}?untrusted=private`, {}, {
-        APP_ENV: 'prod', WORKER_VERSION: { id: 'version-1', tag: 'commit-1' }, SECRET: 'private',
-      });
-      expect(await response.json()).toEqual({
-        status: 'ok', environment: 'prod', version: 'version-1', revision: 'commit-1',
-      });
-      expect(log).toHaveBeenCalledOnce();
+      const sha = 'a'.repeat(40);
+      const env = { APP_ENV: 'dev', WORKER_VERSION: { id: 'version-1', tag: sha }, SECRET: 'private' } as const;
+      const response = await app.request(`${healthPath}?untrusted=private`, { headers: { 'X-Expected-Revision': sha } }, env);
+      expect(await response.json()).toEqual({ status: 'ok', revisionMatches: true });
+      const stale = await app.request(healthPath, { headers: { 'X-Expected-Revision': 'b'.repeat(40) } }, env);
+      expect(await stale.json()).toEqual({ status: 'ok', revisionMatches: false });
+      expect(await (await app.request(healthPath, {}, env)).json()).toEqual({ status: 'ok' });
       const entry = log.mock.calls[0]?.[0];
       expect(entry).toMatchObject({ event: 'api.request', route: healthPath, status: 200 });
       expect(JSON.stringify(entry)).not.toContain('private');

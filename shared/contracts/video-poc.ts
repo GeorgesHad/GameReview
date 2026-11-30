@@ -1,6 +1,7 @@
 import { z } from 'zod/mini';
 
 export const videoPocPath = '/api/v1/video-poc/recordings';
+export const uploadPartTimeoutMs = 2 * 60 * 60 * 1000;
 export const partBytes = 32 * 1024 * 1024;
 export const defaultVideoBudget = 250_000_000;
 export const maxVideoBudget = 9_750_000_000;

@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import type { Context, MiddlewareHandler } from 'hono';
 import type { ZodMiniType } from 'zod/mini';
-import { assignPlayer, createMember, directorySearch, entityId, linkMember, resetPassword, rosterSearch, saveCategory, signIn, updateMember, updateProfile } from '../../../shared/contracts/accounts';
+import { assignPlayer, bulkPlayer, bulkPlayerNames, createMember, directorySearch, entityId, linkMember, resetPassword, rosterSearch, saveCategory, signIn, updateMember, updateProfile } from '../../../shared/contracts/accounts';
 import { ApiError } from '../error';
 import type { AppEnv } from '../types';
 import { AccountsRepository } from './repository';
@@ -76,6 +76,14 @@ accountRoutes.patch(category, authenticate, limitedBody, async (context) => {
   return context.body(null, 204);
 });
 
+accountRoutes.get(`${category}/dependencies`, authenticate, async (context) =>
+  context.json(await context.get('accounts').removeCategory(id(context.req.param('teamId')), id(context.req.param('categoryId')), false)));
+accountRoutes.delete(category, authenticate, limitedBody, async (context) => {
+  const { name } = await input(context, saveCategory);
+  await context.get('accounts').removeCategory(id(context.req.param('teamId')), id(context.req.param('categoryId')), true, name);
+  return context.body(null, 204);
+});
+
 function page<T extends { id: string }>(rows: T[]) {
   const members = rows.slice(0, 50);
   return { members, next: rows.length > 50 ? members.at(-1)!.id : null };
@@ -102,6 +110,41 @@ accountRoutes.post(`${roster}/existing-player`, authenticate, limitedBody, async
   await context.get('accounts').assignPlayer(id(context.req.param('teamId')), id(context.req.param('categoryId')), id(memberId));
   return context.body(null, 204);
 });
+accountRoutes.post(`${directory}/bulk/preview`, authenticate, limitedBody, async (context) => {
+  const { categoryIds, usernames } = await input(context, bulkPlayerNames);
+  return context.json(await context.get('accounts').bulkNames(id(context.req.param('teamId')), categoryIds, usernames));
+});
+accountRoutes.post(`${directory}/bulk`, authenticate, limitedBody, async (context) => {
+  const row = await input(context, bulkPlayer);
+  const team = id(context.req.param('teamId'));
+  const accounts = context.get('accounts');
+  if (row.action === 'assign') return context.json({ id: await accounts.bulkAssign(team, row.categoryIds, row.username) });
+
+  const receipt = (finish: boolean) => accounts.bulkCreate(team, row.categoryIds, row.attemptId, row.username, row.displayName, finish);
+  const begun = await receipt(false);
+  let created = false;
+  // Recover from a lost Auth result through the service-only attempt marker.
+  if (!begun.userId && !begun.memberId) {
+    try {
+      await accounts.createIdentity(internalAddress(row.username), row.password, row.attemptId);
+      created = true;
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.code !== 'USERNAME_TAKEN') throw error;
+      const recovered = await receipt(false);
+      if (!recovered.userId && !recovered.memberId) throw error;
+    }
+  }
+  const finished = begun.memberId ? begun : await receipt(true);
+  if (!finished.memberId) throw new ApiError(502, 'PLAYER_LINK_UNCONFIRMED', 'Roster assignment could not be confirmed. Retry the same row.');
+  if (!created) {
+    // A recovered receipt cannot prove that the password in this request was the one Auth accepted.
+    // Verify it without resetting the account or sending credentials back to the browser.
+    try { await passwordLogin(authConfig(context), row.username, row.password); created = true; }
+    catch { /* The assignment succeeded. The UI can report that credentials were not confirmed. */ }
+  }
+  return context.json({ id: finished.memberId, credentialsConfirmed: created });
+});
+
 accountRoutes.patch(`${directory}/:memberId`, authenticate, limitedBody, async (context) => {
   const member = await input(context, updateMember);
   await context.get('accounts').updateMember(id(context.req.param('teamId')), id(context.req.param('memberId')), member);

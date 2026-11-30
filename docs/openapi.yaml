@@ -6,8 +6,13 @@ paths:
   /api/v1/health:
     get:
       operationId: getHealth
-      summary: Check Worker liveness and deployment identity
+      summary: Check Worker liveness and optionally compare a deployment tag
       description: Public liveness probe. It makes no calls to Supabase or R2.
+      parameters:
+        - name: X-Expected-Revision
+          in: header
+          description: Optionally compare this known Git commit SHA to the running deployment tag.
+          schema: { type: string, pattern: '^[0-9a-f]{40}$' }
       responses:
         '200':
           description: The Worker is responding.
@@ -109,6 +114,103 @@ paths:
             schema: { $ref: '#/components/schemas/CategoryName' }
       responses:
         '204': { description: Saved. }
+        default: { $ref: '#/components/responses/AccountError' }
+    delete:
+      operationId: deleteCategory
+      summary: Remove an empty category and its category assignments as a parent-team admin
+      description: Any match, including archived or cleanup-pending matches, blocks deletion.
+      security: [{ AppBearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CategoryName' }
+      responses:
+        '204': { description: Removed. }
+        default: { $ref: '#/components/responses/AccountError' }
+  /api/v1/teams/{teamId}/categories/{categoryId}/dependencies:
+    parameters:
+      - $ref: '#/components/parameters/TeamId'
+      - $ref: '#/components/parameters/CategoryId'
+    get:
+      operationId: inspectCategoryDeletion
+      summary: Count category dependencies as a parent-team admin
+      security: [{ AppBearer: [] }]
+      responses:
+        '200':
+          description: Current dependency counts. Deletion checks dependencies again in its transaction.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [players, coaches, matches, pendingUploads, pendingCleanup]
+                properties:
+                  players: { type: integer, minimum: 0 }
+                  coaches: { type: integer, minimum: 0 }
+                  matches: { type: integer, minimum: 0 }
+                  pendingUploads: { type: integer, minimum: 0 }
+                  pendingCleanup: { type: integer, minimum: 0 }
+        default: { $ref: '#/components/responses/AccountError' }
+  /api/v1/teams/{teamId}/members/bulk/preview:
+    parameters:
+      - $ref: '#/components/parameters/TeamId'
+    post:
+      operationId: previewBulkPlayerNames
+      summary: Check up to 30 usernames for the selected authorized categories
+      security: [{ AppBearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [categoryIds, usernames]
+              properties:
+                categoryIds: { type: array, minItems: 1, maxItems: 12, items: { type: string, format: uuid } }
+                usernames: { type: array, minItems: 1, maxItems: 30, items: { type: string, minLength: 3, maxLength: 48 } }
+      responses:
+        '200':
+          description: Normalized names and whether a new account or same-team player assignment is possible.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: { type: string, enum: [available, existing, taken] }
+        default: { $ref: '#/components/responses/AccountError' }
+  /api/v1/teams/{teamId}/members/bulk:
+    parameters:
+      - $ref: '#/components/parameters/TeamId'
+    post:
+      operationId: applyBulkPlayerRow
+      summary: Create or assign one confirmed player row
+      description: Use the same attempt ID and details when retrying creation. Passwords are never returned.
+      security: [{ AppBearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action, categoryIds, username]
+              properties:
+                action: { type: string, enum: [create, assign] }
+                categoryIds: { type: array, minItems: 1, maxItems: 12, items: { type: string, format: uuid } }
+                username: { type: string, minLength: 3, maxLength: 48 }
+                attemptId: { type: string, format: uuid, description: Required for create. }
+                displayName: { type: string, maxLength: 120, description: Required for create. }
+                role: { type: string, const: player, description: Required for create. }
+                password: { type: string, minLength: 6, writeOnly: true, description: Required for create. Maximum 72 UTF-8 bytes. }
+      responses:
+        '200':
+          description: Team membership ID and confirmation of the supplied initial password for a new account.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id]
+                properties:
+                  id: { type: string, format: uuid }
+                  credentialsConfirmed: { type: boolean }
         default: { $ref: '#/components/responses/AccountError' }
   /api/v1/teams/{teamId}/members:
     parameters:
@@ -332,6 +434,11 @@ paths:
       operationId: listDevUploadParts
       summary: Discover parts present at the expected size in R2
       security: [{ DevBearer: [] }]
+      parameters:
+        - name: part
+          in: query
+          description: Limit confirmation to this part number.
+          schema: { type: integer, minimum: 1, maximum: 300 }
       responses:
         '200':
           description: One-based part numbers that can be skipped when resuming.
@@ -610,6 +717,11 @@ paths:
       operationId: listMatchRecordingParts
       summary: List saved parts that match the expected sizes. Use this for resume.
       security: [{ AppBearer: [] }]
+      parameters:
+        - name: part
+          in: query
+          description: Limit confirmation to this part number.
+          schema: { type: integer, minimum: 1, maximum: 300 }
       responses:
         '200':
           description: Success.
@@ -1488,22 +1600,12 @@ components:
             busyUntil: { type: [string, 'null'], format: date-time }
     Health:
       type: object
-      required: [status, environment, version, revision]
+      required: [status]
       properties:
-        status:
-          type: string
-          const: ok
-        environment:
-          type: string
-          enum: [local, dev, prod]
-        version:
-          type: [string, 'null']
-          minLength: 1
-          description: Cloudflare Worker version ID, or null during emulation.
-        revision:
-          type: [string, 'null']
-          minLength: 1
-          description: Git commit SHA supplied as the deploy version tag, or null when untagged.
+        status: { type: string, const: ok }
+        revisionMatches:
+          type: boolean
+          description: Present only when a valid expected revision is supplied.
     Error:
       type: object
       required: [error]

@@ -7,7 +7,7 @@ import { AnalysisPanel } from './AnalysisPanel';
 import { send } from './api';
 import { PlayerReview } from './PlayerReview';
 import { Capacity, StorageDetails } from './Capacity';
-import { categoryKey, matchHref, teamKey, unavailableMatchList } from './navigation';
+import { matchHref, unavailableMatchList } from './navigation';
 
 export function MatchWorkspace({ team, category, staff, matchId, userId, restored, notice }: {
   team: string; category: string; staff: boolean; matchId: string | undefined; userId: string; restored: boolean; notice: boolean;
@@ -110,8 +110,6 @@ function MatchDetails({ path, href, staff, team, category, userId, restored }: {
     const controller = new AbortController();
     void applicationApi<MatchDetail>(path, { signal: controller.signal }).then((detail) => {
       if (controller.signal.aborted) return;
-      window.sessionStorage.setItem(teamKey, team);
-      window.sessionStorage.setItem(categoryKey, category);
       window.history.replaceState({ ...window.history.state, openedMatch: { userId, href } }, '', href);
       setMatch(detail);
     }).catch((cause: Error) => {

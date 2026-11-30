@@ -8,7 +8,7 @@ const match = 'f32ccddc-fb82-4ef4-9c00-24c60d3f066b';
 const href = `/app/matches/${match}`;
 const scoped = `${href}?team=${team}&category=${category}`;
 const api = `/api/v1/teams/${team}/categories`;
-const selectedCategory = 'football-review-selected-category';
+const selectedCategory = `football-review-category:${user}:${team}`;
 const auth = 'https://project-fixture.supabase.co';
 
 for (const role of ['admin', 'coach', 'player'] as const) {
@@ -28,7 +28,7 @@ for (const role of ['admin', 'coach', 'player'] as const) {
     const scopeGate = new Promise<void>((resolve) => { releaseScope = resolve; });
 
     await page.addInitScript(([key, value]) => {
-      if (!sessionStorage.getItem(key!)) sessionStorage.setItem(key!, value!);
+      if (!localStorage.getItem(key!)) localStorage.setItem(key!, value!);
     }, [selectedCategory, other]);
     await page.route(`${auth}/**`, (route) => {
       const headers = { 'Access-Control-Allow-Origin': 'http://127.0.0.1:4173', 'Access-Control-Allow-Methods': 'GET, OPTIONS',

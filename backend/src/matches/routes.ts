@@ -188,7 +188,7 @@ matchRoutes.delete(recording, metadataBody, async (c) => {
   return c.body(null, 204);
 });
 matchRoutes.get(`${recording}/parts`, async (c) =>
-  c.json(await upload(c, await matchRepository(c)).listParts(recordingId(c))));
+  c.json(await upload(c, await matchRepository(c)).listParts(recordingId(c), c.req.query('part') === undefined ? undefined : Number(c.req.query('part')))));
 matchRoutes.post(`${recording}/parts/:part`, async (c) => {
   const db = await matchRepository(c);
   const part = c.req.param('part');

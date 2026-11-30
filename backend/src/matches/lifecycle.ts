@@ -2,14 +2,14 @@ import type { AuthConfig } from '../accounts/supabase';
 import type { AppEnv } from '../types';
 import { r2Config, videoConfig } from '../video-poc/config';
 import { R2VideoStore } from '../video-poc/r2';
-import { cleanVideoObject, VideoService } from '../video-poc/service';
+import { cleanVideoObject, observedProgress, VideoService } from '../video-poc/service';
 import { VideoRepository } from '../video-poc/supabase';
 import { matchRpc } from './repository';
 
 type AssetJob = {
-  id: string; token: string; key: string; size: number; pending: boolean; recover: boolean; uploadId: string | null;
+  id: string; token: string; key: string; size: number; pending: boolean; recover: boolean; uploadId: string | null; checkProgress?: boolean;
 };
-type MaintenanceStorage = Pick<R2VideoStore, 'abort' | 'abortUnknown' | 'delete' | 'head'>;
+type MaintenanceStorage = Pick<R2VideoStore, 'abort' | 'abortUnknown' | 'delete' | 'head'> & Partial<Pick<R2VideoStore, 'parts'>>;
 type JobKind = 'cleanup' | 'verify';
 
 export class RecordingMaintenance {
@@ -28,6 +28,15 @@ export class RecordingMaintenance {
     let result: string;
     try {
       if (!/^recordings\/[\da-f-]{36}\.mp4$/i.test(job.key)) throw new Error('Unexpected managed object key');
+      if (job.checkProgress && job.uploadId && this.storage.parts) {
+        const parts = await this.storage.parts(job.key, job.uploadId, undefined, true);
+        if (await matchRpc<boolean>(this.db, 'app_reconcile_asset_progress', {
+          p_asset: job.id, p_token: job.token, p_parts: observedProgress(job.size, parts),
+        })) {
+          console.info({ event: 'recording.maintenance', requestId: this.requestId, assetId: job.id, kind, result: 'resumed' });
+          return 'resumed';
+        }
+      }
       if (job.recover || kind === 'verify') {
         const object = await this.storage.head(job.key);
         const verified = object?.bytes === job.size && object.type === 'video/mp4';
@@ -77,9 +86,10 @@ export async function scheduledMaintenance(env: AppEnv['Bindings']) {
     const lab = env.APP_ENV === 'dev' ? videoConfig(env) : null;
     if (lab) {
       for (const row of await VideoRepository.expired(lab)) {
-        const service = new VideoService(new VideoRepository(lab, row.owner_id), new R2VideoStore(lab, requestId), lab.limit);
-        await service.delete(row.id);
-        console.info({ event: 'recording.maintenance', requestId, kind: 'dev_lab', result: 'deleted' });
+        const repository = new VideoRepository(lab, row.owner_id);
+        const service = new VideoService(repository, new R2VideoStore(lab, requestId), lab.limit);
+        const result = await service.expireLab(row.id, repository);
+        console.info({ event: 'recording.maintenance', requestId, kind: 'dev_lab', result });
       }
     }
     console.info({ event: 'recording.schedule', requestId, archived, environment: env.APP_ENV });

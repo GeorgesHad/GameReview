@@ -26,6 +26,13 @@ export function VideoPlayer({ path, recordings, notes = [], mode, initialRecordi
   const [muted, setMuted] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const [idle, setIdle] = useState(false);
+  const [manuallyHidden, setManuallyHidden] = useState(false);
+  const [interaction, setInteraction] = useState({ pressed: false, time: 0 });
+  const immersive = fullscreen || expanded;
+  const hidden = immersive && !player.error && (manuallyHidden || (idle && player.playing));
+  const exit = useRef<HTMLButtonElement>(null);
+  const enter = useRef<HTMLButtonElement>(null);
   const active = recordings.find((recording) => recording.id === choice?.clip.recording);
   const highlightIndex = notes.findIndex((note) => note.id === choice?.noteId);
 
@@ -90,9 +97,50 @@ export function VideoPlayer({ path, recordings, notes = [], mode, initialRecordi
     };
   }, [expanded]);
 
+  useEffect(() => {
+    if (!immersive) return;
+    exit.current?.focus({ preventScroll: true });
+    const returnFocus = enter.current;
+    const siblings: HTMLElement[] = [];
+    let node: HTMLElement | null = container.current;
+    while (node && node.parentElement && node !== document.body) {
+      for (const sibling of node.parentElement.children) {
+        if (sibling !== node && sibling instanceof HTMLElement && !sibling.inert) {
+          sibling.setAttribute('inert', '');
+          siblings.push(sibling);
+        }
+      }
+      node = node.parentElement;
+    }
+    return () => {
+      for (const sibling of siblings) sibling.removeAttribute('inert');
+      returnFocus?.focus({ preventScroll: true });
+    };
+  }, [immersive]);
+
+  useEffect(() => {
+    if (!immersive || !player.playing || hidden || interaction.pressed) return;
+    const timer = window.setTimeout(() => {
+      if (!container.current?.querySelector('.video-controls :focus-visible')) setIdle(true);
+    }, 2800);
+    return () => window.clearTimeout(timer);
+  }, [immersive, player.playing, hidden, interaction]);
+
+  function onActivity(pressed: boolean) {
+    setIdle(false);
+    setInteraction({ pressed, time: performance.now() });
+  }
+
+  function toggleControls() {
+    setIdle(false);
+    setManuallyHidden(!hidden);
+  }
+
   async function expand() {
     if (expanded) { setExpanded(false); return; }
     if (fullscreen) { await document.exitFullscreen(); return; }
+    setManuallyHidden(false);
+    onActivity(false);
     try {
       if (!container.current?.requestFullscreen) { setExpanded(true); return; }
       await container.current.requestFullscreen();
@@ -122,62 +170,71 @@ export function VideoPlayer({ path, recordings, notes = [], mode, initialRecordi
 
   return <>
     <section ref={container} className={`lab-panel video-player ${expanded ? 'video-expanded' : ''}`}>
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      {immersive && <div className="video-fullscreen-status">
+        <span className="video-clock" aria-label="Current playback time">{stamp(player.time)}</span>
+        <div className="flex gap-2">
+          <button type="button" className="lab-button" aria-label={hidden ? 'Show playback controls' : 'Hide playback controls'} onClick={toggleControls}>{hidden ? 'Show controls' : 'Hide controls'}</button>
+          <button ref={exit} type="button" className="lab-button" onClick={() => void expand()}>Exit fullscreen</button>
+        </div>
+      </div>}
+      <div className="video-inline-header flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-lg font-semibold break-words">{active?.title ?? (mode === 'highlights' ? 'My highlights' : 'Match videos')}</h3>
         <div className="flex flex-wrap gap-2">
-          <button className="lab-button" onClick={() => void expand()}>{expanded || fullscreen ? 'Exit fullscreen' : 'Fullscreen'}</button>
+          <button ref={enter} className="lab-button" onClick={() => void expand()}>Fullscreen</button>
           {close ? <button className="lab-button" onClick={close}>Close preview</button>
             : active && <button className="lab-button" onClick={stop}>Stop video</button>}
         </div>
       </div>
-      {mode !== 'highlights' && <label className="lab-label video-setting">Video<select className="lab-input max-w-full" value={active?.id ?? ''}
-        onChange={(event) => choose({ clip: { recording: event.target.value, start: 0 } }, mode !== 'preview')}>
-        <option value="" disabled>Select a video</option>
-        {recordings.map((recording) => <option key={recording.id} value={recording.id}>{recording.title}</option>)}
-      </select></label>}
-      <VideoViewport videoRef={video} active={!!active} recording={active?.id ?? ''} />
-      {player.message && <p role="status">{player.message}</p>}
-      {player.error && <div className="flex flex-wrap items-center gap-3">
-        <p className="lab-error" role="alert">{player.error}</p>
-        {!player.denied && <button className="lab-button" onClick={() => session.current?.retry()}>Retry video</button>}
-      </div>}
-      {active && <>
-        <div className="relative">
-          <input type="range" aria-label="Video position" aria-valuetext={stamp(time)} className="h-11 w-full accent-[#c3f27d]" min={start}
-            max={Math.max(start, end)} step="any" value={time} disabled={!ready} onChange={(event) => session.current?.seek(event.target.valueAsNumber)} />
-          {ready && activeNotes.map((note) => <span key={note.id} aria-hidden="true" className="pointer-events-none absolute top-8 size-1.5 rounded-full bg-[#f5cb83]"
-            style={{ left: `${Math.min(99, (100 * note.startMs) / (1000 * end))}%` }} />)}
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button className="lab-button lab-primary" disabled={!!player.error} onClick={() => session.current?.toggle()}>
-            {player.playing || (player.pending && player.wantsPlayback) ? 'Pause' : 'Play'}
-          </button>
-          <button className="lab-button" disabled={!ready} onClick={() => session.current?.seek((video.current?.currentTime ?? 0) - 10)}>−10 s</button>
-          <button className="lab-button" disabled={!ready} onClick={() => session.current?.seek((video.current?.currentTime ?? 0) + 10)}>+10 s</button>
-          <span className="text-sm tabular-nums">{stamp(player.time)} / {stamp(player.duration || active.durationMs / 1000)}</span>
-          <label className="lab-label video-setting">Speed<select className="lab-input" value={speed} onChange={(event) => {
-            const rate = Number(event.target.value);
-            const media = video.current!;
-            media.defaultPlaybackRate = rate;
-            media.playbackRate = rate;
-            setSpeed(rate);
-          }}>{speeds.map((rate) => <option key={rate} value={rate}>{rate}×</option>)}</select></label>
-          <button className="lab-button" onClick={() => { video.current!.muted = !muted; setMuted(!muted); }}>{muted ? 'Unmute' : 'Mute'}</button>
-          <label className="lab-label video-setting">Volume<input type="range" className="h-9 w-24 accent-[#c3f27d]" min={0} max={1} step={0.05} value={volume}
-            onChange={(event) => { video.current!.volume = event.target.valueAsNumber; setVolume(event.target.valueAsNumber); }} /></label>
-        </div>
-      </>}
-      {mode === 'highlights' && !!notes.length && <div className="flex flex-wrap gap-2">
-        <button className="lab-button" onClick={() => chooseNote(notes[0]!, true)}>Play all highlights</button>
-        {choice?.automatic && <button className="lab-button" onClick={stopAutomatic}>Stop automatic playback</button>}
-        {highlightIndex >= 0 && <>
-          <button className="lab-button" disabled={highlightIndex === 0}
-            onClick={() => chooseNote(notes[highlightIndex - 1]!, choice?.automatic)}>Previous highlight</button>
-          <button className="lab-button" onClick={() => chooseNote(notes[highlightIndex]!, choice?.automatic)}>Replay highlight</button>
-          <button className="lab-button" disabled={highlightIndex + 1 >= notes.length}
-            onClick={() => chooseNote(notes[highlightIndex + 1]!, choice?.automatic)}>Next highlight</button>
+      <VideoViewport videoRef={video} active={!!active} recording={active?.id ?? ''} immersive={immersive}
+        controlsHidden={hidden} onActivity={onActivity} toggleControls={toggleControls}>
+        {mode !== 'highlights' && <label className="lab-label video-setting">Video<select className="lab-input max-w-full" value={active?.id ?? ''}
+          onChange={(event) => choose({ clip: { recording: event.target.value, start: 0 } }, mode !== 'preview')}>
+          <option value="" disabled>Select a video</option>
+          {recordings.map((recording) => <option key={recording.id} value={recording.id}>{recording.title}</option>)}
+        </select></label>}
+        {player.message && <p role="status">{player.message}</p>}
+        {player.error && <div className="flex flex-wrap items-center gap-3">
+          <p className="lab-error" role="alert">{player.error}</p>
+          {!player.denied && <button className="lab-button" onClick={() => session.current?.retry()}>Retry video</button>}
+        </div>}
+        {active && <>
+          <div className="relative">
+            <input type="range" aria-label="Video position" aria-valuetext={stamp(time)} className="h-11 w-full accent-[#c3f27d]" min={start}
+              max={Math.max(start, end)} step="any" value={time} disabled={!ready} onChange={(event) => session.current?.seek(event.target.valueAsNumber)} />
+            {ready && activeNotes.map((note) => <span key={note.id} aria-hidden="true" className="pointer-events-none absolute top-8 size-1.5 rounded-full bg-[#f5cb83]"
+              style={{ left: `${Math.min(99, (100 * note.startMs) / (1000 * end))}%` }} />)}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button className="lab-button lab-primary" disabled={!!player.error} onClick={() => session.current?.toggle()}>
+              {player.playing || (player.pending && player.wantsPlayback) ? 'Pause' : 'Play'}
+            </button>
+            <button className="lab-button" disabled={!ready} onClick={() => session.current?.seek((video.current?.currentTime ?? 0) - 10)}>−10 s</button>
+            <button className="lab-button" disabled={!ready} onClick={() => session.current?.seek((video.current?.currentTime ?? 0) + 10)}>+10 s</button>
+            <span className="text-sm tabular-nums">{stamp(player.time)} / {stamp(player.duration || active.durationMs / 1000)}</span>
+            <label className="lab-label video-setting">Speed<select className="lab-input" value={speed} onChange={(event) => {
+              const rate = Number(event.target.value);
+              const media = video.current!;
+              media.defaultPlaybackRate = rate;
+              media.playbackRate = rate;
+              setSpeed(rate);
+            }}>{speeds.map((rate) => <option key={rate} value={rate}>{rate}×</option>)}</select></label>
+            <button className="lab-button" onClick={() => { video.current!.muted = !muted; setMuted(!muted); }}>{muted ? 'Unmute' : 'Mute'}</button>
+            <label className="lab-label video-setting">Volume<input type="range" className="h-9 w-24 accent-[#c3f27d]" min={0} max={1} step={0.05} value={volume}
+              onChange={(event) => { video.current!.volume = event.target.valueAsNumber; setVolume(event.target.valueAsNumber); }} /></label>
+          </div>
         </>}
-      </div>}
+        {mode === 'highlights' && !!notes.length && <div className="flex flex-wrap gap-2">
+          <button className="lab-button" onClick={() => chooseNote(notes[0]!, true)}>Play all highlights</button>
+          {choice?.automatic && <button className="lab-button" onClick={stopAutomatic}>Stop automatic playback</button>}
+          {highlightIndex >= 0 && <>
+            <button className="lab-button" disabled={highlightIndex === 0}
+              onClick={() => chooseNote(notes[highlightIndex - 1]!, choice?.automatic)}>Previous highlight</button>
+            <button className="lab-button" onClick={() => chooseNote(notes[highlightIndex]!, choice?.automatic)}>Replay highlight</button>
+            <button className="lab-button" disabled={highlightIndex + 1 >= notes.length}
+              onClick={() => chooseNote(notes[highlightIndex + 1]!, choice?.automatic)}>Next highlight</button>
+          </>}
+        </div>}
+      </VideoViewport>
     </section>
     {mode !== 'preview' && <ReviewNotes notes={notes} recordings={recordings} selected={choice?.noteId} select={chooseNote} />}
   </>;

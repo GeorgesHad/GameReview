@@ -109,6 +109,7 @@ async function setup(page: Page, origin: string, durationMs = 6000, large = fals
   await page.getByLabel('Username').fill('player');
   await page.getByLabel('Password').fill('fixture-password');
   await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByLabel('Active category').selectOption(category);
   await expect(page.getByText(/2–1.*Cup/)).toBeVisible();
   await page.getByRole('link', { name: 'Green Rovers' }).click();
   await expect(page.getByRole('heading', { name: role === 'coach' ? 'Recordings' : 'My notes (3)' })).toBeVisible();
@@ -262,5 +263,55 @@ test('uses real HTTP ranges when jumping to separate highlights', async ({ page 
       await expect.poll(() => media.active(`/${first}.mp4`)).toBe(0);
       expect(media.requests.filter(({ path }) => path === `/${first}.mp4`)).toHaveLength(originalRequests);
     }
+  } finally { await media.close(); }
+});
+
+test('overlays the clock and auto-hides controls without replacing or pausing the media', async ({ page, isMobile }) => {
+  const media = await rangeServer('tests/fixtures/video-poc.mp4', false);
+  try {
+    const signed = await setup(page, media.origin);
+    await page.getByRole('button', { name: 'Watch match' }).click();
+    const video = page.locator('video');
+    await expect(page.getByLabel('Video position')).toBeEnabled();
+    await page.getByLabel('Speed').selectOption('0.5');
+    await video.evaluate((node) => { node.setAttribute('data-original-player', 'true'); });
+    await page.getByRole('button', { name: 'Fullscreen', exact: true }).click();
+    const exit = page.getByRole('button', { name: 'Exit fullscreen' });
+    const clock = page.getByLabel('Current playback time');
+    await expect(exit).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Show playback controls' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Pause', exact: true })).toHaveCount(0);
+    await expect(clock).not.toHaveText('00:00:00');
+    await expect.poll(() => video.evaluate((item) => (item as HTMLVideoElement).paused)).toBe(false);
+    const stage = page.getByLabel('Video viewport');
+    if (isMobile) await stage.tap();
+    else await stage.click();
+    await page.getByRole('button', { name: 'Pause', exact: true }).click();
+    await expect.poll(() => video.evaluate((item) => (item as HTMLVideoElement).paused)).toBe(true);
+    const before = await video.evaluate((item) => (item as HTMLVideoElement).currentTime);
+    if (isMobile) await stage.tap();
+    else await stage.click();
+    await expect(page.getByRole('button', { name: 'Show playback controls' })).toBeVisible();
+    await expect(clock).toBeInViewport();
+    if (isMobile) {
+      const box = (await stage.boundingBox())!;
+      const center = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      const cdp = await page.context().newCDPSession(page);
+      const pinch = (span: number) => [{ ...center, id: 1, x: center.x - span }, { ...center, id: 2, x: center.x + span }];
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: pinch(25) });
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: pinch(65) });
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await expect(video).not.toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 0)');
+      const transform = await video.evaluate((node) => getComputedStyle(node).transform);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ ...center, id: 3 }] });
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: center.x + 70, y: center.y + 45, id: 3 }] });
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await expect(video).not.toHaveCSS('transform', transform);
+      await expect(page.getByRole('button', { name: 'Show playback controls' })).toBeVisible();
+    }
+    await exit.click();
+    await expect(video).toHaveAttribute('data-original-player', 'true');
+    expect(await video.evaluate((item) => (item as HTMLVideoElement).currentTime)).toBeCloseTo(before, 2);
+    expect(signed).toEqual([first]);
   } finally { await media.close(); }
 });

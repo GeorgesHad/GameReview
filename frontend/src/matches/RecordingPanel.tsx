@@ -121,7 +121,7 @@ export function RecordingPanel({ path, match, staff, refresh }: {
       const expired = Date.parse(item.expiresAt) <= now;
       return <article key={item.id} className="space-y-3 break-words border-t border-white/15 pt-4">
         <h3 className="text-lg font-semibold">{item.title}</h3>
-        <p className="text-sm text-[#b9c7bc]">{timestamp(item.durationMs)}{staff && ` · ${item.status === 'uploading' && expired ? 'Upload expired' : restoring && item.status === 'ready' ? 'Restored' : videoStatus[item.status]}`}</p>
+        <p className="text-sm text-[#b9c7bc]">{timestamp(item.durationMs)}{staff && ` · ${item.status === 'uploading' && expired ? 'Check incomplete upload' : restoring && item.status === 'ready' ? 'Restored' : videoStatus[item.status]}`}</p>
         {staff && <details className="text-sm">
           <summary className="lab-link cursor-pointer">File details</summary>
           <p>{item.name} · {formatBytes(item.size)} ({item.size.toLocaleString()} bytes)</p>
@@ -156,7 +156,7 @@ export function RecordingPanel({ path, match, staff, refresh }: {
           <label className="lab-label">Original video<input name="file" className="lab-input max-w-full" type="file" required /></label>
           <button className="lab-button" disabled={busy}>Restore video</button>
         </form>}
-        {(draft || restoring) && item.status === 'uploading' && !expired && <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => void transfer(event, item)}>
+        {(draft || restoring) && item.status === 'uploading' && <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => void transfer(event, item)}>
           <label className="lab-label">Original file<input name="file" className="lab-input max-w-full" type="file" accept={restoring || item.restoration ? undefined : ".mp4,video/mp4"} required /></label>
           <button className="lab-button" disabled={busy}>Resume upload</button>
         </form>}

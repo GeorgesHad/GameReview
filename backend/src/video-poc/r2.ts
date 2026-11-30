@@ -6,7 +6,7 @@ import type { R2Config } from './config';
 import { exceptionFailure, providerCode, providerFailure, providerRequestId, R2Failure } from './r2-diagnostics';
 import type { R2Operation, R2Stage } from './r2-diagnostics';
 
-export type R2Part = { number: number; bytes: number; etag: string };
+export type R2Part = { number: number; bytes: number; etag: string; modified?: string };
 export type R2Object = { bytes: number; type: string | null };
 const parser = new XMLParser({ parseTagValue: false });
 const repeated = <T>(value: T | T[] | undefined): T[] => value === undefined ? [] : Array.isArray(value) ? value : [value];
@@ -49,20 +49,28 @@ export class R2VideoStore {
     });
   }
 
-  parts(id: string, uploadId: string): Promise<R2Part[]> {
+  parts(id: string, uploadId: string, part?: number, allowMissing = false): Promise<R2Part[]> {
     return this.run('ListParts', 'GET', async (operation) => {
-      const response = await this.request(operation, id, { uploadId, 'max-parts': '300' }, {});
+      const query = { uploadId, 'max-parts': part === undefined ? '300' : '1',
+        ...(part !== undefined && { 'part-number-marker': String(part - 1) }) };
+      let response;
+      try { response = await this.request(operation, id, query, {}); }
+      catch (error) {
+        if (allowMissing && operation.providerStatus === 404 && operation.providerCode === 'NoSuchUpload') return [];
+        throw error;
+      }
       const list = (await this.xml(operation, response)).ListPartsResult;
-      if (!list || list.IsTruncated === 'true') throw malformed('ListPartsResult was absent or truncated.');
-      return repeated<{ PartNumber: string; Size: string; ETag: string }>(list.Part).map((part) => {
-        const number = Number(part.PartNumber);
-        const bytes = Number(part.Size);
+      if (!list || (part === undefined && list.IsTruncated === 'true')) throw malformed('ListPartsResult was absent or truncated.');
+      return repeated<{ PartNumber: string; Size: string; ETag: string; LastModified?: string }>(list.Part).map((entry) => {
+        const number = Number(entry.PartNumber);
+        const bytes = Number(entry.Size);
         if (!Number.isSafeInteger(number) || number < 1 || !Number.isSafeInteger(bytes) || bytes < 1 ||
-            typeof part.ETag !== 'string' || !/^"?[0-9a-f-]+"?$/i.test(part.ETag)) {
+            typeof entry.ETag !== 'string' || !/^"?[0-9a-f-]+"?$/i.test(entry.ETag)) {
           throw malformed('ListPartsResult contained an invalid part number, size or ETag.');
         }
-        return { number, bytes, etag: part.ETag };
-      });
+        const modified = entry.LastModified ? Date.parse(entry.LastModified) : NaN;
+        return { number, bytes, etag: entry.ETag, ...(Number.isFinite(modified) && { modified: new Date(modified).toISOString() }) };
+      }).filter(({ number }) => part === undefined || number === part);
     });
   }
 

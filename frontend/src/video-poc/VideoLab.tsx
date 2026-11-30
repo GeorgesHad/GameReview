@@ -172,12 +172,12 @@ function Workspace() {
               <li key={recording.id} className="space-y-2 rounded-xl border border-emerald-100/15 p-4">
                 <h3 className="break-all font-semibold">{recording.name}</h3>
                 <p className="text-sm text-[#b9c7bc]">{statusText[recording.status]} · {bytes(recording.size)} · {(recording.durationMs / 1000).toFixed(3)} s</p>
-                {recording.status === 'uploading' && expired && <p className="text-sm text-[#ffb187]">Session expired. Delete it to release storage.</p>}
+                {recording.status === 'uploading' && expired && <p className="text-sm text-[#ffb187]">Check for recently completed parts or delete the inactive session.</p>}
                 {busy && <p className="text-sm text-[#b9c7bc]">If the operation fails, retry after {new Date(recording.busyUntil!).toLocaleTimeString()}.</p>}
                 {recording.status === 'ready' && <details className="text-sm text-[#b9c7bc]"><summary>Source file SHA-256</summary><code className="break-all">{recording.sha256}</code></details>}
                 <div className="flex flex-wrap gap-2">
                   {recording.status === 'ready' && <button type="button" className="lab-button lab-primary" disabled={!!job} onClick={() => setLoaded(recording)}>Open player</button>}
-                  {recording.status === 'uploading' && !expired && <button type="button" className="lab-button" disabled={!!job || busy} onClick={() => { resetFile(recording); fileInput.current?.focus(); }}>Reselect file</button>}
+                  {recording.status === 'uploading' && <button type="button" className="lab-button" disabled={!!job || busy} onClick={() => { resetFile(recording); fileInput.current?.focus(); }}>Reselect file</button>}
                   {recording.status === 'completing' && <button type="button" className="lab-button" disabled={!!job || busy} onClick={() => void run('Verifying the uploaded object', async (signal) => {
                     await videoApi(`/${recording.id}/complete`, { method: 'POST', signal }); setNotice('Upload verified and ready for playback.');
                   })}>Retry verification</button>}

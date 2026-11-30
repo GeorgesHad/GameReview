@@ -3,6 +3,7 @@ import type { FormEvent } from 'react';
 import { createMember, linkMember, minimumPasswordLength, resetPassword, updateMember, updateProfile } from '../../../shared/contracts/accounts';
 import type { Category, Member, Role, RosterPage, Team } from '../../../shared/contracts/accounts';
 import { applicationApi } from './api';
+import { BulkPlayers } from './BulkPlayers';
 import { PlayerPicker } from './PlayerPicker';
 
 const field = (data: FormData, name: string) => String(data.get(name) ?? '');
@@ -10,10 +11,11 @@ export const roles: Record<Role, string> = { player: 'Player', coach: 'Coach', a
 type Action = 'create' | 'link' | 'edit' | 'reset' | 'remove' | 'assign';
 type Form = { action: 'create' | 'link' } | { action: 'edit' | 'reset' | 'remove' | 'assign'; member: Member };
 
-export function TeamRoster({ team, category, userId }: { team: Team; category?: Category; userId: string }) {
+export function TeamRoster({ team, category, activeCategoryId, userId }: { team: Team; category?: Category; activeCategoryId?: string | undefined; userId: string }) {
   const [page, setPage] = useState<RosterPage | null>(null);
   const [generation, setGeneration] = useState(0);
   const [filters, setFilters] = useState('');
+  const [bulk, setBulk] = useState(false);
   const [picker, setPicker] = useState(false);
   const [form, setForm] = useState<Form | null>(null);
   const [working, setWorking] = useState(false);
@@ -110,6 +112,9 @@ export function TeamRoster({ team, category, userId }: { team: Team; category?: 
         <label className="lab-label">Status<select className="lab-input" name="status"><option value="">Any status</option><option value="active">Active</option><option value="inactive">Inactive</option></select></label>
         <button className="lab-button" disabled={working}>Apply filters</button>
       </form>}
+      {team.categories.length > 0 && !bulk && <button type="button" className="lab-button" onClick={() => { setForm(null); setPicker(false); setBulk(true); }}>Bulk add players</button>}
+      {bulk && <BulkPlayers team={team.id} categories={team.categories} current={category?.id ?? activeCategoryId}
+        close={() => setBulk(false)} finished={() => setGeneration((value) => value + 1)} />}
       {picker && category && <PlayerPicker base={base} close={() => setPicker(false)} assigned={() => {
         setPicker(false); setGeneration((value) => value + 1); setNotice('Player added to the category.');
       }} />}

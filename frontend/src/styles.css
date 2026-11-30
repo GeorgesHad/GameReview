@@ -7,51 +7,6 @@
   background: #0c1c18;
 }
 
-.field {
-  display: grid;
-  min-height: 14rem;
-  place-items: center;
-  overflow: hidden;
-  background: repeating-linear-gradient(90deg, #223c2c 0 12.5%, #294734 12.5% 25%);
-}
-
-.pitch {
-  position: relative;
-  display: flex;
-  width: 80%;
-  max-width: 24rem;
-  aspect-ratio: 1.6;
-  align-items: center;
-  justify-content: space-between;
-  border: 1px solid #b9e78e88;
-}
-
-.pitch::before {
-  position: absolute;
-  inset: 0 50% 0 auto;
-  border-left: 1px solid #b9e78e88;
-  content: '';
-}
-
-.center-circle {
-  position: absolute;
-  left: 50%;
-  width: 19%;
-  aspect-ratio: 1;
-  translate: -50%;
-  border: 1px solid #b9e78e88;
-  border-radius: 50%;
-}
-
-.penalty-area {
-  width: 15%;
-  height: 47%;
-  border: 1px solid #b9e78e88;
-}
-
-.penalty-area:nth-child(2) { border-left: 0; }
-.penalty-area:nth-child(3) { border-right: 0; }
-
 @layer components {
   .lab-panel { @apply rounded-2xl border border-emerald-100/15 bg-[#11241e] p-5 sm:p-6; }
   .lab-button { @apply min-h-11 rounded-lg border border-emerald-100/25 px-3 text-sm font-medium text-[#daf3bc] hover:bg-emerald-100/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c3f27d] disabled:opacity-45; }
@@ -64,16 +19,29 @@
 
 @layer components {
   .video-player { @apply flex min-w-0 flex-col gap-3 bg-[#0c1c18]; }
+  .video-controls:not([hidden]) { @apply grid min-w-0 gap-2; }
   .video-player:is(:fullscreen, .video-expanded) {
-    @apply h-dvh w-full gap-1.5 overflow-y-auto overscroll-contain rounded-none p-3;
+    @apply m-0 h-dvh w-full max-w-none overflow-hidden rounded-none border-0 bg-black p-0;
   }
-  .video-player:is(:fullscreen, .video-expanded) > :not(.video-stage) { flex: none; }
   .video-player:is(:fullscreen, .video-expanded) .video-stage {
-    flex: 1 1 0;
-    min-height: min(5rem, 15dvh);
-    max-height: none;
+    @apply absolute inset-0 size-full max-h-none rounded-none;
+  }
+  .video-player:is(:fullscreen, .video-expanded) .video-inline-header { @apply hidden; }
+  .video-player:is(:fullscreen, .video-expanded) .video-controls {
+    @apply absolute z-10 max-h-[65%] overflow-y-auto overscroll-contain rounded-xl bg-black/75 p-2 text-sm;
+    bottom: max(0.5rem, env(safe-area-inset-bottom));
+    left: max(0.5rem, env(safe-area-inset-left));
+    right: max(0.5rem, env(safe-area-inset-right));
   }
   .video-player:is(:fullscreen, .video-expanded) .video-setting { @apply flex-row items-center gap-2; }
+  .video-player:is(:fullscreen, .video-expanded) .lab-button { @apply min-h-10 px-2 py-1 text-sm; }
+  .video-fullscreen-status {
+    @apply absolute z-20 flex items-center justify-between gap-1;
+    top: max(0.5rem, env(safe-area-inset-top));
+    left: max(0.5rem, env(safe-area-inset-left));
+    right: max(0.5rem, env(safe-area-inset-right));
+  }
+  .video-clock { @apply rounded bg-black/75 px-2 py-1 text-xs text-white tabular-nums; }
   .video-expanded { @apply fixed inset-0 z-50; }
   .video-stage {
     @apply relative grid w-full place-items-center overflow-clip rounded-lg bg-black;

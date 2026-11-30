@@ -502,3 +502,115 @@ it('applies retention before scheduled cleanup and reconciles expired and missin
   expect(await totals()).toMatchObject({ cleanup: onHold.cleanup - 10 });
   expect(await uploads(expiredMatch, unfinished, 'get')).toMatchObject({ status: 'archived', object_key: null });
 });
+
+it('allows removing the last empty category with assignments while preserving team identities and match dependencies', async () => {
+  const removable = id(170);
+  const occupied = id(171);
+  await db.query("insert into categories(id,team_id,name) values ($1,$3,'Removable'),($2,$3,'Occupied')", [removable, occupied, team]);
+  await db.query('insert into category_memberships(team_id,category_id,membership_id) values ($1,$2,$3),($1,$2,$4)',
+    [team, removable, coachM, firstM]);
+  const removal = (actor: string, target: string, remove: boolean, name: string | null = null) =>
+    sql('select app_category_removal($1,$2,$3,$4,$5) as value', actor, team, target, remove, name);
+  await expect(removal(coach, removable, true, 'Removable')).rejects.toMatchObject({ message: 'COACH_MANAGEMENT_REQUIRED' });
+  expect(await removal(admin, removable, false)).toEqual({ players: 1, coaches: 1, matches: 0, pendingUploads: 0, pendingCleanup: 0 });
+  await expect(removal(admin, removable, true, 'Old name')).rejects.toMatchObject({ message: 'CATEGORY_CHANGED' });
+  expect(await removal(admin, removable, true, 'Removable')).toMatchObject({ matches: 0 });
+  expect(await sql('select count(*)::int as value from team_memberships where id in ($1,$2)', firstM, coachM)).toBe(2);
+  expect(await sql('select count(*)::int as value from category_memberships where category_id = $1 and membership_id = $2', category, firstM)).toBe(1);
+  await expect(matches(admin, null, 'create', metadata, removable)).rejects.toMatchObject({ message: 'MATCH_SCOPE_REQUIRED' });
+  const { id: occupiedMatch } = await matches<{ id: string }>(admin, null, 'create', metadata, occupied);
+  await expect(removal(admin, occupied, true, 'Occupied')).rejects.toMatchObject({ message: 'CATEGORY_HAS_MATCHES' });
+  await db.query("update matches set status='archived' where id=$1", [occupiedMatch]);
+  await expect(removal(admin, occupied, true, 'Occupied')).rejects.toMatchObject({ message: 'CATEGORY_HAS_MATCHES' });
+
+  const last = id(172);
+  const separateTeam = id(173);
+  await db.query("insert into teams(id,name) values ($1,'Separate club')", [separateTeam]);
+  await db.query("insert into team_memberships(team_id,user_id,role) values ($1,$2,'admin')", [separateTeam, admin]);
+  await db.query("insert into categories(id,team_id,name) values ($1,$2,'Last')", [last, separateTeam]);
+  expect(await sql('select app_category_removal($1,$2,$3,true,$4) as value', admin, separateTeam, last, 'Last')).toMatchObject({ matches: 0 });
+  expect(await sql('select count(*)::int as value from categories where team_id=$1', separateTeam)).toBe(0);
+});
+
+it('renews a permanent upload only for new provider parts and fences cleanup across days', async () => {
+  const match = await makeMatch();
+  const rec = id(180);
+  const { row } = await uploads<{ row: Upload }>(match, rec, 'reserve', reserve('overnight.mp4', 140 * 1024 * 1024, 500_000_000));
+  await uploads(match, rec, 'change', { ...state(row), status: 'uploading', upload_id: 'overnight' });
+  const asset = await sql<string>('select id as value from recording_assets where recording_id = $1', rec);
+  await db.query("update upload_sessions set created_at = now() - interval '4 days', expires_at = now() - interval '3 days' where asset_id = $1", [asset]);
+  const activity = (sign: boolean, parts: { number: number; modified: string }[] = []) =>
+    sql<string | null>('select app_match_part_activity($1,$2,$3,$4,$5,$6,$7,$8) as value',
+      coach, team, category, match, rec, asset, sign, JSON.stringify(parts));
+  const when = (hours: number) => new Date(Date.now() + hours * 3600_000).toISOString();
+  const firstPart = await activity(false, [{ number: 1, modified: when(-71) }]);
+  const secondPart = await activity(false, [{ number: 2, modified: when(-47) }]);
+  const thirdPart = await activity(false, [{ number: 3, modified: when(-23) }]);
+  expect(Date.parse(secondPart!)).toBeGreaterThan(Date.parse(firstPart!));
+  expect(Date.parse(thirdPart!)).toBeGreaterThan(Date.now());
+  expect(await activity(false, [{ number: 3, modified: when(0) }])).toStrictEqual(thirdPart);
+  expect(await activity(false)).toStrictEqual(thirdPart);
+  expect(await activity(true)).toStrictEqual(thirdPart);
+  await db.query("update upload_sessions set expires_at = now() - interval '1 minute' where asset_id = $1", [asset]);
+  expect(await activity(true)).toBeNull();
+  expect(await claimAsset(asset!, 'cleanup')).toBeNull();
+  expect(await candidates('cleanup')).not.toContain(asset);
+  expect((await sql<{ reserved: number }>('select app_storage_totals() as value')).reserved).toBeGreaterThanOrEqual(140 * 1024 * 1024);
+  await db.query("update upload_sessions set part_until = now() - interval '1 minute' where asset_id = $1", [asset]);
+  const claimed = await claimAsset(asset!, 'cleanup');
+  expect(claimed).toMatchObject({ id: asset, checkProgress: true });
+  expect(await sql('select app_reconcile_asset_progress($1,$2,$3) as value', asset, claimed?.token,
+    JSON.stringify([{ number: 4, modified: when(-1) }]))).toBe(true);
+  expect(Date.parse((await activity(false))!)).toBeGreaterThan(Date.now() + 22 * 3600_000);
+  expect(await candidates('cleanup')).not.toContain(asset);
+  await db.query("update upload_sessions set expires_at=now()-interval '1 minute' where asset_id=$1", [asset]);
+  const abandoned = await claimAsset(asset!, 'cleanup');
+  expect(abandoned).toMatchObject({ id: asset, checkProgress: true });
+  expect(await sql('select app_reconcile_asset_progress($1,$2,$3) as value', asset, abandoned?.token,
+    JSON.stringify([{ number: 4, modified: when(0) }]))).toBe(false);
+  const held = await sql<{ cleanup: number }>('select app_storage_totals() as value');
+  await finishAsset(asset!, abandoned!.token, 'deleted');
+  expect(await totals()).toMatchObject({ cleanup: held.cleanup - 140 * 1024 * 1024 });
+});
+
+it('renews restoration and DEV lab uploads using the same inactivity policy', async () => {
+  const match = await makeMatch();
+  const rec = id(190);
+  await readyRecording(match, rec, 1000, 'Restorable');
+  await matches(coach, match, 'publish');
+  await archive(match);
+  const [old] = await candidates('cleanup', match);
+  const done = await claimAsset(old!, 'cleanup', match);
+  await finishAsset(old!, done!.token, 'deleted');
+  const initial = await uploads<{ row: Upload & { asset_id: string } }>(match, rec, 'reserve',
+    { ...reserve('original.mp4', 10, 1000), restore: true });
+  await uploads(match, rec, 'change', { ...state(initial.row), status: 'uploading', upload_id: 'restoration-overnight' });
+  await db.query("update upload_sessions set created_at=now()-interval '3 days', expires_at=now()-interval '2 days' where asset_id=$1", [initial.row.asset_id]);
+  const recent = new Date(Date.now() - 60_000).toISOString();
+  const parts = JSON.stringify([{ number: 1, modified: recent }]);
+  const activity = () => sql<string>('select app_match_part_activity($1,$2,$3,$4,$5,$6,false,$7) as value',
+    coach, team, category, match, rec, initial.row.asset_id, parts);
+  expect(Date.parse((await activity())!)).toBeGreaterThan(Date.now());
+  expect(await matches(coach, match, 'detail')).toMatchObject({ status: 'archived', recordings: [{ id: rec, restoration: true }] });
+
+  const lab = id(191);
+  expect(await sql("select video_poc_reserve($1,$2,$3,'overnight.mp4',10,1000,$4,1000) as value", lab, team, admin, sha256))
+    .toMatchObject({ result: 'created' });
+  await db.query("update video_poc_recordings set status='uploading', upload_id='lab-overnight', busy_until=null, expires_at=now()-interval '1 hour' where id=$1", [lab]);
+  const labActivity = (mode: string, data: string, lease: string | null = null, upload = 'lab-overnight') =>
+    sql<{ expires_at: string; busy_until: string } | null>('select video_poc_part_activity($1,$2,$3,$4,$5,$6,$7) as value', lab, team, admin, mode, data, lease, upload);
+  expect(await labActivity('progress', parts, null, 'discarded-generation')).toBeNull();
+  const lease = await labActivity('expire', '[]');
+  expect(lease?.busy_until).toBeTruthy();
+  expect(await labActivity('progress', parts)).toBeNull();
+  const renewed = await labActivity('reconcile', parts, lease!.busy_until);
+  expect(Date.parse(renewed!.expires_at)).toBeGreaterThan(Date.now());
+  expect((await labActivity('progress', parts))?.expires_at).toBe(renewed?.expires_at);
+  expect((await labActivity('sign', '[]'))?.expires_at).toBe(renewed?.expires_at);
+  await db.query("update video_poc_recordings set expires_at=now()-interval '1 minute' where id=$1", [lab]);
+  expect(await labActivity('expire', '[]')).toBeNull();
+  await db.query("update video_poc_recordings set part_until=now()-interval '1 minute' where id=$1", [lab]);
+  const abandoned = await labActivity('expire', '[]');
+  expect(abandoned).not.toBeNull();
+  expect(await labActivity('reconcile', parts, abandoned!.busy_until)).toBeNull();
+});

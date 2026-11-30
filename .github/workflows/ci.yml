@@ -77,10 +77,10 @@ jobs:
           fi
           npx --no-install wrangler deploy --env dev --tag "$GITHUB_SHA" --keep-vars
           for attempt in 1 2 3 4 5 6; do
-            if curl -fsS --max-time 10 "$BASE_URL/api/v1/health" |
-              jq -e --arg sha "$GITHUB_SHA" \
-                '.status == "ok" and .environment == "dev" and .revision == $sha and (.version | type == "string" and length > 0)' >/dev/null; then
-              curl -fsS --max-time 10 "$BASE_URL/" | grep -F '<title>Football Match Review</title>' >/dev/null
+            if curl -fsS --max-time 10 -H "X-Expected-Revision: $GITHUB_SHA" "$BASE_URL/api/v1/health" |
+              jq -e '.status == "ok" and .revisionMatches == true' >/dev/null; then
+              [[ "$(curl -fsS --max-time 10 -o /dev/null -w '%{http_code} %{redirect_url}' "$BASE_URL/")" == "302 $BASE_URL/app" ]]
+              curl -fsS --max-time 10 "$BASE_URL/app" | grep -F '<title>Football Match Review</title>' >/dev/null
               exit 0
             fi
             if [[ "$attempt" -lt 6 ]]; then sleep 5; fi

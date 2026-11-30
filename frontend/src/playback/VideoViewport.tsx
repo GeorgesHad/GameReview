@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, useState } from 'react';
-import type { PointerEvent, RefObject } from 'react';
+import type { PointerEvent, ReactNode, RefObject } from 'react';
 import { clampView, originalView, zoomAt } from './zoom';
 import type { Point, View } from './zoom';
 
@@ -9,10 +9,13 @@ function gesture(pointers: Map<number, Point>) {
   return { center: { x: (first.x + second.x) / 2, y: (first.y + second.y) / 2 }, span: Math.hypot(first.x - second.x, first.y - second.y) };
 }
 
-export const VideoViewport = memo(function VideoViewport({ videoRef, recording, active }: {
+export const VideoViewport = memo(function VideoViewport({ videoRef, recording, active, immersive, toggleControls, children, controlsHidden, onActivity }: {
   videoRef: RefObject<HTMLVideoElement | null>; recording: string; active: boolean;
+  immersive: boolean; toggleControls: () => void; children: ReactNode;
+  controlsHidden: boolean; onActivity: (interacting: boolean) => void;
 }) {
   const stage = useRef<HTMLDivElement>(null);
+  const tap = useRef<{ id: number; point: Point } | null>(null);
   const pointers = useRef(new Map<number, Point>());
   const [view, setView] = useState<View>(originalView);
   const [aspect, setAspect] = useState(16 / 9);
@@ -66,8 +69,11 @@ export const VideoViewport = memo(function VideoViewport({ videoRef, recording, 
   }
 
   function start(event: PointerEvent<HTMLDivElement>) {
-    if (!active || event.button !== 0 || (event.pointerType === 'mouse' && view.scale <= 1)) return;
-    pointers.current.set(event.pointerId, point(event));
+    if (event.button !== 0 || (!active && !immersive)) return;
+    const position = point(event);
+    if (immersive) tap.current = pointers.current.size === 0 ? { id: event.pointerId, point: position } : null;
+    if (!immersive && event.pointerType === 'mouse' && view.scale <= 1) return;
+    pointers.current.set(event.pointerId, position);
     event.currentTarget.setPointerCapture(event.pointerId);
   }
 
@@ -76,7 +82,11 @@ export const VideoViewport = memo(function VideoViewport({ videoRef, recording, 
     if (!previous) return;
     const before = gesture(pointers.current);
     const position = point(event);
+    if (tap.current?.id === event.pointerId && Math.hypot(tap.current.point.x - position.x, tap.current.point.y - position.y) > 8) {
+      tap.current = null;
+    }
     pointers.current.set(event.pointerId, position);
+    if (!active || (pointers.current.size === 1 && view.scale <= 1)) return;
     const after = gesture(pointers.current);
     const dimensions = size();
     setView((current) => before && after && before.span > 0
@@ -84,21 +94,30 @@ export const VideoViewport = memo(function VideoViewport({ videoRef, recording, 
       : clampView({ ...current, x: current.x + position.x - previous.x, y: current.y + position.y - previous.y }, dimensions));
   }
 
-  const release = (event: PointerEvent) => pointers.current.delete(event.pointerId);
+  function release(event: PointerEvent) {
+    const tapped = event.type === 'pointerup' && tap.current?.id === event.pointerId;
+    tap.current = null;
+    pointers.current.delete(event.pointerId);
+    if (tapped) toggleControls();
+  }
   const zoom = (factor: number) => setView((current) => zoomAt(current, factor, { x: 0, y: 0 }, size()));
 
   return <>
-    <div ref={stage} className="video-stage" aria-label="Video viewport" style={{ aspectRatio: aspect, touchAction: view.scale === 1 ? 'pan-y' : 'none' }}
+    <div ref={stage} className="video-stage" aria-label="Video viewport" style={{ aspectRatio: aspect, touchAction: immersive || view.scale > 1 ? 'none' : 'pan-y' }}
       onPointerDown={start} onPointerMove={move} onPointerUp={release} onPointerCancel={release} onLostPointerCapture={release}>
       <video ref={videoRef} preload="none" playsInline disablePictureInPicture aria-label="Match video"
         style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }} />
       {!active && <p>Choose a video or a note to start.</p>}
     </div>
-    <div className="flex flex-wrap items-center gap-2" aria-label="Video zoom">
-      <button className="lab-button" type="button" disabled={!active || view.scale <= 1} onClick={() => zoom(1 / 1.25)}>Zoom out</button>
-      <button className="lab-button" type="button" disabled={!active || view.scale >= 4} onClick={() => zoom(1.25)}>Zoom in</button>
-      <button className="lab-button" type="button" disabled={!active || view.scale <= 1} onClick={() => setView(originalView)}>Reset zoom</button>
-      <output className="tabular-nums" aria-label="Video magnification">{Number(view.scale.toFixed(2))}×</output>
+    <div className="video-controls" hidden={controlsHidden} onFocusCapture={() => onActivity(false)} onBlurCapture={() => onActivity(false)}
+      onPointerDown={() => onActivity(true)} onPointerUp={() => onActivity(false)} onPointerCancel={() => onActivity(false)}>
+      {children}
+      <div className="flex flex-wrap items-center gap-2 video-zoom" aria-label="Video zoom">
+        <button className="lab-button" type="button" disabled={!active || view.scale <= 1} onClick={() => zoom(1 / 1.25)}>Zoom out</button>
+        <button className="lab-button" type="button" disabled={!active || view.scale >= 4} onClick={() => zoom(1.25)}>Zoom in</button>
+        <button className="lab-button" type="button" disabled={!active || view.scale <= 1} onClick={() => setView(originalView)}>Reset zoom</button>
+        <output className="tabular-nums" aria-label="Video magnification">{Number(view.scale.toFixed(2))}×</output>
+      </div>
     </div>
   </>;
 });

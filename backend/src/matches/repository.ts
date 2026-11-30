@@ -3,7 +3,7 @@ import type { NewRecording } from '../../../shared/contracts/video-poc';
 import { serverHeaders, supabaseFetch } from '../accounts/supabase';
 import type { AuthConfig } from '../accounts/supabase';
 import { ApiError } from '../error';
-import type { Reservation, VideoRow } from '../video-poc/supabase';
+import type { PartProgress, Reservation, VideoRow } from '../video-poc/supabase';
 
 const errors: Record<string, string> = {
   MATCH_SCOPE_REQUIRED: 'Your current role does not allow access to this category or action.',
@@ -74,6 +74,11 @@ export class MatchRepository {
     return this.rpc<T>('app_match_upload', { ...this.scope, p_recording: id, p_action: action, p_data: data });
   }
 
+  partActivity(row: VideoRow, sign: boolean, parts: PartProgress[]) {
+    return this.rpc<string | null>('app_match_part_activity', { ...this.scope, p_recording: row.id,
+      p_asset: row.asset_id, p_sign: sign, p_parts: parts });
+  }
+
   breakdown() {
     return this.rpc<StorageBreakdown>('app_storage_breakdown', {
       p_actor: this.scope.p_actor, p_team: this.scope.p_team, p_category: this.scope.p_category,
@@ -124,6 +129,10 @@ export class MatchUploadRepository {
 
   reserve(recording: NewRecording) {
     return this.db.uploads<Reservation>(recording.id, 'reserve', { ...recording, title: this.title, cap: this.limit, ...(this.restore && { restore: true }) });
+  }
+
+  async partActivity(row: VideoRow, sign: boolean, parts: PartProgress[]) {
+    return (await this.db.partActivity(row, sign, parts)) ?? undefined;
   }
 
   async claim(row: VideoRow, status: 'completing' | 'deleting') {

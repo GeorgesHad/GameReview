@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { saveCategory, updateProfile } from '../../../shared/contracts/accounts';
-import type { Category, Team } from '../../../shared/contracts/accounts';
+import type { Category, CategoryDependencies, Team } from '../../../shared/contracts/accounts';
 import { applicationApi } from './api';
 
-export function CategorySettings({ team, refreshed }: { team: Team; refreshed: (id?: string) => void }) {
+export function CategorySettings({ team, refreshed }: { team: Team; refreshed: () => void }) {
   const [editing, setEditing] = useState<Category | null>(null);
+  const [removal, setRemoval] = useState<{ category: Category; counts: CategoryDependencies }>();
   const [working, setWorking] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -17,12 +18,35 @@ export function CategorySettings({ team, refreshed }: { team: Team; refreshed: (
     if (!value.success) { setError('Enter a category name.'); return; }
     setError(''); setNotice(''); setWorking(true);
     try {
-      const response = await applicationApi<{ id: string } | undefined>(`/teams/${team.id}/categories${editing ? `/${editing.id}` : ''}`,
+      await applicationApi(`/teams/${team.id}/categories${editing ? `/${editing.id}` : ''}`,
         { method: editing ? 'PATCH' : 'POST', body: JSON.stringify(value.data) });
       setNotice(editing ? 'Category renamed.' : 'Category created.');
-      refreshed(response?.id);
+      refreshed();
       setEditing(null);
       form.reset();
+    } catch (cause) { setError((cause as Error).message); }
+    finally { setWorking(false); }
+  }
+
+  async function prepareRemoval(category: Category) {
+    setError(''); setNotice(''); setEditing(null); setRemoval(undefined); setWorking(true);
+    try {
+      const counts = await applicationApi<CategoryDependencies>(`/teams/${team.id}/categories/${category.id}/dependencies`);
+      setRemoval({ category, counts });
+    } catch (cause) { setError((cause as Error).message); }
+    finally { setWorking(false); }
+  }
+
+  async function remove() {
+    if (!removal || removal.counts.matches) return;
+    setError(''); setWorking(true);
+    try {
+      await applicationApi(`/teams/${team.id}/categories/${removal.category.id}`, {
+        method: 'DELETE', body: JSON.stringify({ name: removal.category.name }),
+      });
+      setNotice(`Deleted ${removal.category.name}.`);
+      setRemoval(undefined);
+      refreshed();
     } catch (cause) { setError((cause as Error).message); }
     finally { setWorking(false); }
   }
@@ -37,8 +61,23 @@ export function CategorySettings({ team, refreshed }: { team: Team; refreshed: (
     {notice && <p role="status">{notice}</p>}
     {error && <p role="alert" className="lab-error">{error}</p>}
     <ul className="divide-y divide-emerald-100/15">{team.categories.map((item) => <li className="flex items-center justify-between gap-3 py-3" key={item.id}>
-      <span>{item.name}</span><button className="lab-button" disabled={working} aria-label={`Rename ${item.name}`} onClick={() => { setEditing(item); setError(''); setNotice(''); }}>Rename</button>
+      <span className="break-all">{item.name}</span><div className="flex flex-wrap gap-2">
+        <button className="lab-button" disabled={working} aria-label={`Rename ${item.name}`} onClick={() => { setEditing(item); setRemoval(undefined); setError(''); setNotice(''); }}>Rename</button>
+        <button className="lab-button" disabled={working} aria-label={`Delete ${item.name}`} onClick={() => void prepareRemoval(item)}>Delete</button>
+      </div>
     </li>)}</ul>
+    {removal && <section className="space-y-3 rounded-lg border border-white/20 p-4" role="region" aria-label="Confirm category deletion">
+      <h3 className="font-semibold">Delete {removal.category.name}?</h3>
+      <p>{removal.counts.players} assigned players · {removal.counts.coaches} assigned coaches · {removal.counts.matches} matches</p>
+      {(removal.counts.pendingUploads > 0 || removal.counts.pendingCleanup > 0) &&
+        <p>{removal.counts.pendingUploads} incomplete uploads or restorations · {removal.counts.pendingCleanup} pending video removals</p>}
+      {removal.counts.matches > 0 ? <p>Remove every match, including archived matches, and finish their video cleanup first.</p>
+        : <p>Category assignments will be removed. Accounts and other team and category memberships will be kept.</p>}
+      <div className="flex flex-wrap gap-2">
+        {removal.counts.matches === 0 && <button className="lab-button" disabled={working} onClick={() => void remove()}>Confirm deletion</button>}
+        <button className="lab-button" disabled={working} onClick={() => setRemoval(undefined)}>Cancel</button>
+      </div>
+    </section>}
   </section>;
 }
 

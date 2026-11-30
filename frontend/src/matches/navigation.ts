@@ -6,4 +6,3 @@ export function matchHref(match: string, team: string, category: string) {
 export const unavailableMatchList = '/app?notice=match-unavailable';
 
 export const teamKey = 'football-review-selected-team';
-export const categoryKey = 'football-review-selected-category';

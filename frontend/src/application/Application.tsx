@@ -4,13 +4,14 @@ import type { Session } from '@supabase/supabase-js';
 import { minimumPasswordLength, password } from '../../../shared/contracts/accounts';
 import type { Account } from '../../../shared/contracts/accounts';
 import type { MatchScope } from '../../../shared/contracts/matches';
-import { categoryKey, teamKey, unavailableMatchList } from '../matches/navigation';
+import { teamKey, unavailableMatchList } from '../matches/navigation';
 import { MatchWorkspace } from '../matches/MatchWorkspace';
 import { videoLabEnabled } from '../video-poc/config';
 import { appAuth, applicationApi, signOut } from './api';
 import { signInWithUsername } from './username-login';
 import { roles, TeamRoster } from './TeamRoster';
 import { CategorySettings, ProfileName } from './CategorySettings';
+import { categoryPreferenceKey, resolveCategory } from './category-selection';
 
 const overview = '/app';
 const currentPage = window.location.pathname.replace(/\/$/, '');
@@ -33,7 +34,7 @@ export default function Application() {
     <main className="mx-auto max-w-5xl space-y-6 px-5 py-8 sm:px-10">
       <header className="flex flex-wrap items-center justify-between gap-4">
         <a href="/" className="text-lg font-semibold text-[#daf3bc] hover:underline">Football Match Review</a>
-        {session && <button className="lab-button" onClick={() => { window.sessionStorage.removeItem(teamKey); window.sessionStorage.removeItem(categoryKey); void signOut(); }}>Sign out</button>}
+        {session && <button className="lab-button" onClick={() => { window.sessionStorage.removeItem(teamKey); void signOut(); }}>Sign out</button>}
       </header>
       {session === undefined ? <p role="status">Checking session…</p> : session
         ? <Workspace key={session.user.id} />
@@ -77,7 +78,7 @@ function Workspace() {
   const [legacyScope, setLegacyScope] = useState<MatchScope>();
   const [routeError, setRouteError] = useState('');
   const [opened] = useState<{ userId: string; href: string } | undefined>(() => window.history.state?.openedMatch);
-  const [selectedCategory, setSelectedCategory] = useState(() => window.sessionStorage.getItem(categoryKey));
+  const [choices, setChoices] = useState<Record<string, string>>({});
 
   useEffect(() => {
     const controller = new AbortController();
@@ -107,23 +108,32 @@ function Workspace() {
     if (returnToList) window.location.replace(unavailableMatchList);
   }, [returnToList]);
 
+  useEffect(() => {
+    if (userId && linkedTeam && linkedCategory) {
+      window.sessionStorage.setItem(teamKey, linkedTeam.id);
+      window.localStorage.setItem(categoryPreferenceKey(userId, linkedTeam.id), linkedCategory.id);
+    }
+  }, [userId, linkedTeam, linkedCategory]);
+
   const refresh = () => { setError(''); setRequest((value) => value + 1); };
   if (error) return <section className="lab-panel space-y-3"><p role="alert" className="lab-error">{error}</p><button className="lab-button" onClick={refresh}>Retry</button></section>;
   if (!account) return <p role="status">Loading your teams…</p>;
   const team = linkedCategory ? linkedTeam : account.teams.find((item) => item.id === selected) ?? account.teams[0];
-  const category = linkedCategory ?? team?.categories.find((item) => item.id === selectedCategory) ?? team?.categories[0];
+  const preference = team ? categoryPreferenceKey(account.userId, team.id) : undefined;
+  const category = linkedCategory ?? (team && preference ? resolveCategory(team.categories, choices[team.id] ?? window.localStorage.getItem(preference)) : undefined);
   const coach = team?.role === 'coach' || team?.role === 'admin';
   const admin = team?.role === 'admin';
   const nav = [{ path: overview, label: 'Matches' }, { path: '/app/password', label: 'Account' }];
   if (coach && category) nav.splice(1, 0, { path: '/app/members', label: 'Category roster' });
   if (admin) nav.splice(-1, 0, { path: '/app/directory', label: 'Team directory' }, { path: '/app/categories', label: 'Categories' });
   const selectCategory = (id: string) => {
-    if (team) window.sessionStorage.setItem(teamKey, team.id);
-    window.sessionStorage.setItem(categoryKey, id);
+    if (!team || !preference) return;
+    window.sessionStorage.setItem(teamKey, team.id);
+    window.localStorage.setItem(preference, id);
     if (matchId) window.location.assign(overview);
     else {
-      setSelected(team?.id ?? null);
-      setSelectedCategory(id);
+      setSelected(team.id);
+      setChoices((current) => ({ ...current, [team.id]: id }));
     }
   };
 
@@ -136,13 +146,18 @@ function Workspace() {
           <div className="flex flex-wrap gap-3">
             {account.teams.length > 1 && <label className="lab-label">Active team
               <select className="lab-input" value={team?.id} onChange={(event) => {
-                window.sessionStorage.setItem(teamKey, event.target.value);
-                if (matchId) window.location.assign(overview);
-                else setSelected(event.target.value);
+                const next = account.teams.find((item) => item.id === event.target.value);
+                if (!next) return;
+                window.sessionStorage.setItem(teamKey, next.id);
+                const adminPage = currentPage === '/app/directory' || currentPage === '/app/categories';
+                if (matchId || (adminPage && next.role !== 'admin') || (currentPage === '/app/members' && next.role === 'player')) {
+                  window.location.assign(overview);
+                } else setSelected(next.id);
               }}>{account.teams.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
             </label>}
             {team && team.categories.length > 1 && <label className="lab-label">Active category
-              <select className="lab-input" value={category?.id} onChange={(event) => selectCategory(event.target.value)}>
+              <select className="lab-input" value={category?.id ?? ''} onChange={(event) => selectCategory(event.target.value)}>
+                {!category && <option value="" disabled>Choose a category</option>}
                 {team.categories.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
               </select>
             </label>}
@@ -155,8 +170,8 @@ function Workspace() {
       </section>
       {currentPage === '/app/password' ? <><ProfileName name={account.displayName} refreshed={refresh} />{account.username && <PasswordForm username={account.username} />}</>
         : currentPage === '/app/members' && team && coach && category ? <TeamRoster key={category.id} team={team} category={category} userId={account.userId} />
-        : currentPage === '/app/directory' && team && admin ? <TeamRoster key={team.id} team={team} userId={account.userId} />
-        : currentPage === '/app/categories' && team && admin ? <CategorySettings key={team.id} team={team} refreshed={(id) => { if (id) selectCategory(id); refresh(); }} />
+        : currentPage === '/app/directory' && team && admin ? <TeamRoster key={team.id} team={team} userId={account.userId} activeCategoryId={category?.id} />
+        : currentPage === '/app/categories' && team && admin ? <CategorySettings key={team.id} team={team} refreshed={refresh} />
         : matchId && !linkedCategory ? <section className="lab-panel space-y-3">
           <a className="lab-link" href={overview}>Back to matches</a>
           {returnToList ? <p role="status">Opening matches…</p>
@@ -167,11 +182,13 @@ function Workspace() {
         : category && team && (currentPage === overview || matchId)
           ? <MatchWorkspace key={`${team.id}:${category.id}:${team.role}`} team={team.id} category={category.id}
             staff={coach} matchId={matchId} userId={account.userId} restored={restored} notice={query.get('notice') === 'match-unavailable'} />
-        : <section className="lab-panel space-y-2">
-          <h2 className="text-xl font-semibold">{category ? coach ? 'Matches' : 'Match review' : team ? 'No assigned category' : 'No active team'}</h2>
-          <p className="text-sm text-[#b9c7bc]">{category ? coach ? 'Match management will appear here.' : 'Published match reviews will appear here.'
-            : 'Ask an authorized coach to check your membership.'}</p>
+        : <section className="lab-panel space-y-3">
+          <h2 className="text-xl font-semibold">{team?.categories.length && !category ? 'Choose a category' : admin && !category ? 'No categories yet' : team && !category ? 'No assigned category' : !team ? 'No active team' : 'Page unavailable'}</h2>
+          {team?.categories.length && !category ? <ul className="flex flex-wrap gap-2">
+            {team.categories.map((item) => <li key={item.id}><button className="lab-button" onClick={() => selectCategory(item.id)}>{item.name}</button></li>)}
+          </ul> : !category && !admin ? <p>Ask an authorized coach to check your membership.</p> : null}
         </section>}
+      {admin && team && !team.categories.length && currentPage === overview && <CategorySettings team={team} refreshed={refresh} />}
     </>
   );
 }

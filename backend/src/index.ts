@@ -34,7 +34,8 @@ app.use(async (context, next) => {
   }
 });
 
-app.get(healthPath, (context) => context.json(health(context.env.APP_ENV, context.env.WORKER_VERSION)));
+app.get('/', (context) => context.redirect('/app', 302));
+app.get(healthPath, (context) => context.json(health(context.req.header('X-Expected-Revision'), context.env.WORKER_VERSION?.tag)));
 app.route(videoPocPath, videoRoutes);
 app.route('/api/v1', accountRoutes);
 app.route('/api/v1', matchRoutes);

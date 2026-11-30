@@ -6,7 +6,7 @@ The approved [requirements](football_review_implementation_requirements.md), [ar
 
 ## Develop and review in the cloud
 
-The existing DEV environment is the only live environment. Push changes directly to `develop`. GitHub Actions runs validation and deploys automatically when checks pass. The workflow verifies the Git revision at `/api/v1/health`. Use the cloud workspace with the Node version pinned in `.nvmrc`. A local installation is optional.
+The existing DEV environment is the only live environment. Push changes directly to `develop`. GitHub Actions runs validation and deploys automatically when checks pass. The workflow compares its Git revision with the deployed tag using `X-Expected-Revision` at `/api/v1/health`. The root redirects to `/app`. Use the cloud workspace with the Node version pinned in `.nvmrc`. A local installation is optional.
 
 ```sh
 npm ci
@@ -61,7 +61,7 @@ The database workflow on `develop` includes the DEV-only lab migrations.
 
 ## Enable the DEV video lab
 
-The Phase 1 DEV Worker and deployment smoke test have passed. The following setup applies to `football-match-review-dev` only. Production continues to serve the foundation shell.
+The Phase 1 DEV Worker and deployment smoke test have passed. The following setup applies to `football-match-review-dev` only. The live DEV app links to the authorized video lab.
 
 1. In the **DEV Supabase project**, follow the [Supabase setup](#supabase-projects-and-initial-owner) for password sign-in and `SUPABASE_DEV_DB_URL`. When bootstrapping the lab, run **Actions → Apply Supabase migrations** on `develop`, first to plan and then with **Apply** checked. Verify versions `20261127000000` and `20261128000000` in both columns of the run output. The workflow includes the video migration only on `develop`. Create or confirm the DEV user and provision their active `admin` membership using the setup SQL. Keep the team UUID.
 2. In Cloudflare **R2 Object Storage**, create or select a dedicated DEV test bucket with Standard storage. Leave **Public Development URL** and **Custom Domains** disabled. Set the exact DEV origin and enable the multipart lifecycle fallback as shown in [Private R2 buckets](#private-r2-buckets). Under **Manage API Tokens**, create an R2 **Object Read & Write** token with **Apply to specific buckets only** and select only the DEV bucket. Save the displayed access key ID and secret access key securely. The Cloudflare deployment token cannot substitute for those credentials.
@@ -80,13 +80,13 @@ The Phase 1 DEV Worker and deployment smoke test have passed. The following setu
    | Text, optional | `VIDEO_POC_LIMIT_BYTES` | Combined DEV match and lab budget in decimal bytes. Defaults to `250000000`. |
 
    Save and deploy the Worker settings. Keep the bucket and configured team fixed while recordings or reservations remain. Use the standard account S3 endpoint (`https://<account-id>.r2.cloudflarestorage.com`) for this proof of concept, which assumes a bucket outside a jurisdiction-specific R2 endpoint.
-4. In **GitHub → Settings → Secrets and variables → Actions → Variables**, add `VIDEO_POC_SUPABASE_URL` and `VIDEO_POC_SUPABASE_PUBLISHABLE_KEY` with the matching DEV URL and publishable key. Set them before pushing to `develop`, or re-run the latest push workflow on `develop` afterward. The deploy job includes them in the DEV frontend build. Open the deployed DEV shell and select **Open DEV video lab**, or visit `/video-poc` on that origin. Complete the check below before treating Phase 2 as live.
+4. In **GitHub → Settings → Secrets and variables → Actions → Variables**, add `VIDEO_POC_SUPABASE_URL` and `VIDEO_POC_SUPABASE_PUBLISHABLE_KEY` with the matching DEV URL and publishable key. Set them before pushing to `develop`, or re-run the latest push workflow on `develop` afterward. The deploy job includes them in the DEV frontend build. As an authorized admin, open **DEV video lab** from the team app, or visit `/video-poc` on that origin. Complete the check below before treating Phase 2 as live.
 
 ### Verify the live upload and playback path
 
 1. Start signed out. `GET /api/v1/video-poc/recordings` on a configured DEV Worker should return `401`. Sign in on `/video-poc` with the confirmed DEV admin using their username. Regular coaches and players receive `403` from the Worker.
 2. Upload a short, non-sensitive fast-start MP4 with H.264 8-bit 4:2:0 video and AAC audio or none. The checked-in synthetic clip at `tests/fixtures/video-poc.mp4` is suitable for the first smoke check. For a multi-part smoke check under the default cap, use a compatible clip larger than 32 MiB. In browser DevTools **Network**, verify that `PUT` part requests reach the private R2 S3 host, that `ETag` is exposed, and that Worker requests contain only metadata. Compare the lab file size with the original size. The SHA-256 shown is the browser-computed source digest, which is used to verify the reselected file. An R2 multipart ETag does not verify a whole-file SHA-256.
-3. Pause or interrupt a larger upload and reload the lab. Sign in again, use **Reselect file** on the incomplete row, and select the same file. Confirm R2 receives only unfinished or invalid-size parts. Sessions expire after 24 hours. Delete expired sessions to release their reservation. A failed or ambiguous start/completion can show a three-minute operation window before retry or deletion is available.
+3. Pause or interrupt a larger upload and reload the lab. Sign in again, use **Reselect file** on the incomplete row, and select the same file. Confirm R2 receives only unfinished or invalid-size parts. Sessions expire after 24 hours without newly confirmed part progress. Delete expired sessions to release their reservation. A failed or ambiguous start/completion can show a three-minute operation window before retry or deletion is available.
 4. Confirm the recording list makes no video request. Open the player, then seek to a late timestamp and play a short start/end range. Verify native position and pause behavior. On a longer clip, check R2 requests for `Range` and `206 Partial Content` with `Content-Range`. Browsers may prefetch metadata, keyframes and extra bytes. Use a longer clip to test a seek away from the already buffered interval. Test on real target devices, including mobile Safari/Chrome, and verify **Renew playback URL** resumes at the previous position when a URL expires.
 5. Select **Delete** and confirm. Check that the lab releases capacity and the object is absent in the R2 dashboard. Check cleanup of an interrupted upload, plus CPU and errors in DEV Worker observability. Keep signed URLs private. A previously issued URL is usable until its expiry or object deletion. The URL carries a SigV4 key identifier, while the signing secret stays on the Worker.
 
@@ -118,7 +118,7 @@ To retire the lab, first clean up its recordings and reservations. A future forw
    The workflow uses the existing `SUPABASE_DEV_DB_URL` secret. Apply forward migrations without resetting DEV. Wait for the migration run and Worker deployment to succeed before opening **Matches**. If deployment finishes first, match calls may return `MATCH_DATABASE_FAILED` until the migrations finish.
 2. Keep `R2_BUCKET_NAME=gamereview` on `football-match-review-dev`. Reuse its existing Supabase settings and bucket-scoped `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, and `R2_SECRET_ACCESS_KEY`. Keep the bucket private. The existing CORS policy must allow the exact DEV origin, `GET`, `HEAD`, and `PUT`, and expose `ETag` for upload and the documented range response headers for native preview. Keep the incomplete multipart lifecycle rule enabled. No new Worker binding, secret, bucket or plan is required.
 3. Keep the current `VIDEO_POC_LIMIT_BYTES` value. The default is `250000000` bytes. Match keys use `recordings/` and lab keys use `video-poc/`. Both draw from one limit, and pending cleanup counts against it. See the runbook for an optional owner-controlled cap of up to `9500000000` bytes and provider headroom checks. [Cost and usage](docs/operations.md#cost-and-usage)
-4. On the deployed `/app`, sign in as an authorized coach or admin and create a disposable draft in a category. Upload two compatible MP4s. To verify multiple parts under the DEV cap, use a file larger than 32 MiB. Interrupt an upload, reload, and select the same file using **Resume upload**. Check that the browser sends bytes only to private R2 and that only missing or incorrectly sized parts are sent again. Use **Preview video** to test native seeking and inspect the R2 range responses. Unfinished uploads expire after 24 hours and continue reserving space until explicitly cleaned up. A timed-out operation can retain a three-minute lease before retry is available.
+4. On the deployed `/app`, sign in as an authorized coach or admin and create a disposable draft in a category. Upload two compatible MP4s. To verify multiple parts under the DEV cap, use a file larger than 32 MiB. Interrupt an upload, reload, and select the same file using **Resume upload**. Check that the browser sends bytes only to private R2 and that only missing or incorrectly sized parts are sent again. Use **Preview video** to test native seeking and inspect the R2 range responses. Unfinished uploads expire after 24 hours without newly confirmed part progress. They reserve storage until provider cleanup is confirmed. A timed-out operation can retain a three-minute lease before retry is available.
 5. Download the roster, recording references, and sample CSV from **Analysis notes → Import analysis**. Use the supplied membership UUIDs and map video references to available recordings. Preview valid and invalid rows, confirm the valid import, and add a manual note. Rename and reorder recordings. Verify the notes still point to their original timeline. Publish, verify visibility as assigned and unassigned players, then unpublish and verify new player reads and playback URL requests are denied. Previously issued R2 URLs may work until their 30-minute expiry or object deletion.
 6. Explicitly delete the test recording or match. Check that its R2 object is gone and the reported capacity returns. If cleanup fails, retry from the item showing pending cleanup after correcting the cause. Confirm the DEV lab still works. Check Worker `$workers.cpuTimeMs` for upload signing, completion and CSV preview/confirm, and use the [R2 diagnostic filters](#diagnose-a-failed-r2-upload) for storage errors.
 
@@ -146,7 +146,7 @@ To move existing notes, apply **Filter by video**, select individual notes or **
 
 Automated checks exercise real Chromium playback against a local Range server, auth and provider simulations, and PostgreSQL authorization and atomic deletion. In one throttled local run, two one-second highlights at 220 and 65 seconds used about 7 MB from an 87.7 MB fixture. For a larger local bandwidth check, supply an approximately four-minute fast-start H.264 MP4 via `PLAYBACK_RANGE_MP4` and run `npm run test:e2e -- tests/e2e/playback.spec.ts`. Live R2 transfer and physical-device results are recorded separately.
 
-The Phase 5 navigation and layout follow-up ships with the regular Worker deployment. After deployment, reopen a match from another category, including an older bookmarked link. Verify that changing category returns to its match list. Try player highlights and a coach preview in portrait, landscape and fullscreen. The inline player uses normal page scrolling. Fullscreen fits the video around the controls and keeps the controls reachable on very short screens.
+The Phase 5 navigation and layout follow-up ships with the regular Worker deployment. After deployment, reopen a match from another category, including an older bookmarked link. Verify that changing category returns to its match list. Try player highlights and a coach preview in portrait, landscape and fullscreen. The inline player uses normal page scrolling. Fullscreen puts compact controls over the footage and keeps an unobtrusive time display visible.
 
 ## Deploy and verify Phase 6 on DEV
 
@@ -177,9 +177,19 @@ Each hourly Cron queues up to two expired matches and tries up to two queued gen
 
 The owner deferred separate manual Phase 6 acceptance. Browser and embedded database checks use simulated provider behavior.
 
+## Deploy and verify Phase 8 on DEV
+
+1. Use **Actions → Apply Supabase migrations → Run workflow** on `develop`. Review the plan with **Apply** unchecked, then run it with **Apply** enabled. Confirm **20261130000000**, **20261130001000**, **20261130002000** and DEV-only **20261130003000** are applied. Wait for that migration run and the Worker deploy to pass before using the new flows. Refresh open app and lab tabs.
+2. Keep `VIDEO_POC_LIMIT_BYTES` in the deployed Worker's **Settings → Variables and Secrets**. GitHub deploys with `--keep-vars` and supplies no conflicting cap. If you intend to enable 9.5 decimal GB and have provider headroom, set the Worker text variable to `9500000000`. Check the displayed cap after the next deploy. [Cost and usage](docs/operations.md#cost-and-usage)
+3. Review the private bucket's incomplete multipart rule. The existing rule protects orphan uploads. For uploads that may run over seven days, edit the rule to 30 days from initiation and check for shorter overlapping rules. Use the same private bucket, CORS policy and credentials. [Multipart inactivity and R2](docs/operations.md#multipart-inactivity-and-the-r2-fallback)
+4. Test with a disposable team/category as appropriate. Check zero, one and multiple accessible categories and links to previous matches. Under **Categories**, review dependencies and delete only a disposable empty category. Remove its matches through their own workflows first. The category action removes category assignments and keeps accounts and parent-team memberships.
+5. Under **Category roster** or **Team directory**, open **Bulk add players**. Paste one name per line or import `Name,Username,Password` CSV. Review rows, select categories, check usernames and explicitly choose **Assign existing player** where appropriate. Confirm valid rows and download newly created credentials promptly. The file contains initial passwords, so keep it private. Retry a temporary failure from the current preview to keep its attempt ID and password.
+6. Confirm `/` redirects to `/app` with a normal login or route restoration. On physical Android Chrome and iOS Safari, try fullscreen from coach and player views in portrait and landscape. Check the persistent clock, hidden controls during play, pause and seek, pinch/pan and returning to the same position. The viewport fallback uses the space the browser provides.
+7. Test an interrupted upload and restoration with a disposable MP4 larger than 32 MiB. Resume with the same original file and check the provider's confirmed parts. Compare quota before reservation, during cleanup and after confirmation. Check production behavior using a controlled test over more than 24 hours before relying on multi-day transfers. Review the Worker logs for elapsed time, CPU, and R2 errors. [Operational diagnostics](docs/operations.md#diagnose-and-recover)
+
 ## Recover or bootstrap the DEV configuration
 
-Use these reference instructions for the existing live resources. Routine Phase 7 deployment uses the settings already in place.
+Use these reference instructions for the existing live resources. Routine deployment uses the settings already in place.
 
 ### Supabase projects and initial owner
 
@@ -206,16 +216,13 @@ Use these reference instructions for the existing live resources. Routine Phase 
    insert into public.team_memberships (team_id, user_id, role)
    values ('<team-uuid>'::uuid, '<auth-user-uuid>'::uuid, 'admin')
    on conflict (team_id, user_id) do nothing;
-   insert into public.categories (team_id, name)
-   values ('<team-uuid>'::uuid, 'General')
-   on conflict do nothing;
    commit;
 
    select team_id, user_id, role, active from public.team_memberships
    where team_id = '<team-uuid>'::uuid and user_id = '<auth-user-uuid>'::uuid;
    ```
 
-   Verify the selected membership is active and `admin`. Use a new UUID for a new team and escape SQL text values by doubling any single quotes. Keep initial passwords in a secure credential manager and use a private channel to share login details.
+   Verify the selected membership is active and `admin`. Sign in and create the first category from the empty state. Use a new UUID for a new team and escape SQL text values by doubling any single quotes. Keep initial passwords in a secure credential manager and use a private channel to share login details.
 
 ### Private R2 buckets
 
@@ -235,7 +242,7 @@ Use these reference instructions for the existing live resources. Routine Phase 
    ]
    ```
 
-4. Under **Object Lifecycle Rules**, verify an **Abort incomplete multipart uploads** rule, with seven days as the initial fallback. Upload sessions expire after 24 hours and become eligible for hourly cleanup. Manual cancellation also verifies provider cleanup before releasing capacity. Check storage and operations in the R2 dashboard and monitor account billing and any available usage alerts. R2 measures account-wide GB-month and operations. Keep test clips small and remove them after testing. Use the runbook to check provider usage before adjusting the cap. [Cost and usage](docs/operations.md#cost-and-usage)
+4. Under **Object Lifecycle Rules**, review **Abort incomplete multipart uploads**. The default fallback is seven days from initiation. Keep a finite fallback and use the documented 30-day setting if uploads may cross seven days. App sessions qualify for hourly cleanup after 24 hours without newly confirmed part progress and after active grant protection ends. Manual cancellation also verifies provider cleanup before releasing capacity. Check storage and operations in the R2 dashboard and monitor account billing and any available usage alerts. R2 measures account-wide GB-month and operations. Keep test clips small and remove them after testing. Use the runbook to check provider usage before adjusting the cap. [Multipart configuration](docs/operations.md#multipart-inactivity-and-the-r2-fallback)
 
 ### Runtime settings for later phases
 
@@ -253,4 +260,4 @@ Use the Supabase project's **Settings → API Keys** for the publishable and ser
 - Run reusable credential-free fixture or intentionally bounded DEV smoke scenarios. [Load testing](docs/load-testing.md)
 - Measure native byte-range playback and review confirmed results and live checks still pending. [Phase 7 performance report](docs/phase7-performance.md)
 - Monitor provider usage, investigate failures and back up PostgreSQL, Auth data and original footage. [Live DEV operations](docs/operations.md)
-- Review deferred improvements for long-running and overnight uploads. [Phase 8 backlog](docs/phase8-backlog.md)
+- Review outstanding physical-device and live multipart acceptance. [Phase 8 backlog](docs/phase8-backlog.md)

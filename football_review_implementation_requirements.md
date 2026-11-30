@@ -99,7 +99,7 @@ football-review/
 - **Coaches** manage players, matches, recordings, uploads, notes, CSV imports, publication and storage lifecycle actions within assigned categories. They cannot manage coaches, create categories or grant roles.
 - **Admins** have access to all existing and future categories in their own parent team. They can create or edit categories, manage players and coaches, assign coaches to categories, and promote coaches to admin or demote other admins. They cannot act across independent parent teams.
 - Internal user and parent membership UUIDs remain stable. Users do not maintain player codes or shirt numbers. Removing a category assignment preserves other assignments and historical notes. Disabling a parent membership ends new access to all its categories. Roster operations cannot change the actor's own authorization or category assignment. The last active admin is protected from removal and demotion, including concurrent changes.
-- The owner provisions independent teams and their first admines through controlled setup. No public team creation, global administration UI or academy hierarchy beyond categories is in scope.
+- The owner provisions independent teams and their first admins through controlled setup. New teams start without categories. No public team creation, global administration UI or academy hierarchy beyond categories is in scope.
 
 ### Account workflow
 
@@ -142,7 +142,7 @@ A transient archiving/deleting/restoring state may be used internally for safe r
 - Support multi-gigabyte files, including files above the single-upload limit. Implement multipart uploads with progress, retry of failed parts, cancellation and resume (including a page reload/file re-selection where practical; verify re-selected file identity). Do not read an entire multi-GB file into RAM.
 - Use presigned, short-lived S3-compatible multipart `UploadPart` requests scoped to a server-created upload session and object key; verify current R2 support for the exact signing flow. The backend initiates/completes/aborts the session, validates ownership, reconciles listed parts/ETags and verifies final object size. Do not assume a multipart ETag is a whole-file SHA-256.
 - Configure R2 CORS narrowly for DEV/PROD app origins and necessary methods, request headers and exposed response headers (including ETag for multipart). Browser receives no storage access keys.
-- Upload session state persists in the database; record intended size, expected digest, team, target recording, object key, provider upload ID, expiry and status. Use unique object keys for upload attempts, not user-supplied paths. Treat initiation/completion retries idempotently. Expire stale sessions and abort unfinished multipart uploads, with R2 lifecycle cleanup as a fallback.
+- Upload session state persists in the database; record intended size, expected digest, team, target recording, object key, provider upload ID, expiry and status. Use unique object keys for upload attempts, not user-supplied paths. Treat initiation/completion retries idempotently. Expire sessions after 24 hours without a newly confirmed provider part. Protect active signed part transfers and reconcile interrupted responses before cleanup. Keep a finite R2 lifecycle fallback measured from initiation.
 - Before making an object available, verify it belongs to the expected session, has the expected size, and has usable media metadata. If verification fails, keep it inaccessible, report the failure and clean it up. Handle DB/R2 failures without losing existing records or leaking untracked objects.
 
 ### Optional quality variants
@@ -400,4 +400,13 @@ Remaining implementation checks: current provider limits, supported presigned mu
 - Keep deploy and database workflows scoped to existing live DEV and retain the dormant PROD configuration. Keep load testing outside the deployment job.
 - Exercise authentication, player review, coach analysis, bounded upload and reservation contention, and foreground traffic during private scheduled maintenance. Record request count, throughput, status, error and timeout rates and latency percentiles. Distinguish client timing from Worker CPU and simulated providers from live results.
 - Verify lazy playback and native Range transfer using a large synthetic MP4 locally. Keep live provider and physical-device measurements pending until executed.
-- Document free-plan usage, safe diagnostics, branch and deployment revision, manual SQL and Auth backups and recovery using exact original MP4s. Defer inactivity-based expiry for long-running uploads to Phase 8.
+- Document free-plan usage, safe diagnostics, branch and deployment revision, manual SQL and Auth backups and recovery using exact original MP4s.
+
+## 20. Phase 8 quality of life
+
+- Restore an authorized category remembered per account and team. Select the sole authorized category automatically and show a chooser for multiple candidates without a valid preference. Existing General categories follow ordinary category rules.
+- Let parent-team admins remove an empty category and its assignments in one transaction. A retained match of any state, including unfinished media operations, prevents removal.
+- Preview up to 30 pasted or CSV player rows, with editable names, usernames and initial passwords, before confirming. Process each row independently. Explicitly distinguish new Auth identities from existing player assignments to authorized categories. Keep credentials out of application tables and logs and export only confirmed new credentials from the current browser batch.
+- Redirect `/` to `/app`. Keep public health minimal and use comparison against a known deploy tag in CI.
+- Use shared, immersive fullscreen for coach and player playback. Overlay a collapsible toolbar, persistent time and exit access while preserving seek, zoom, pan, highlights and the current video transport.
+- Use the shared inactivity and lease policy for new, restored and DEV lab multipart uploads. Keep the existing Worker dashboard variable as the single live cap.

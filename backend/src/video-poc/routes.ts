@@ -35,7 +35,7 @@ function id(value: string) {
   return value;
 }
 
-videoRoutes.get('/:id/parts', async (context) => context.json(await context.get('videoService').listParts(id(context.req.param('id')))));
+videoRoutes.get('/:id/parts', async (context) => context.json(await context.get('videoService').listParts(id(context.req.param('id')), context.req.query('part') === undefined ? undefined : Number(context.req.query('part')))));
 videoRoutes.post('/:id/parts/:part', async (context) => {
   const part = context.req.param('part');
   if (!/^[1-9][0-9]{0,2}$/.test(part)) throw new VideoError(422, 'INVALID_PART', 'The part number is outside this recording.');

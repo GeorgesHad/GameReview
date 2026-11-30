@@ -1,10 +1,13 @@
 import { entityId } from '../../../shared/contracts/accounts';
-import type { AccountIdentity, Member, MemberUpdate, PlayerOption, Role } from '../../../shared/contracts/accounts';
+import type { AccountIdentity, BulkNameStatus, CategoryDependencies, Member, MemberUpdate, PlayerOption, Role } from '../../../shared/contracts/accounts';
 import { ApiError } from '../error';
 import { serverHeaders, supabaseFetch } from './supabase';
 import type { AuthConfig } from './supabase';
 
 const databaseErrors = {
+  BULK_ATTEMPT_REUSED: [409, 'This row was already submitted with different details. Start a new row to change it.'],
+  BULK_AUTH_PENDING: [409, 'The sign-in service has not confirmed this account yet. Retry the same row.'],
+  INVALID_INPUT: [422, 'Check the fields and try again.'],
   USERNAME_TAKEN: [409, 'That username is already taken. Choose another one.'],
   ROSTER_SCOPE_REQUIRED: [403, 'You do not have coaching access to this roster.'],
   COACH_MANAGEMENT_REQUIRED: [403, 'An admin of this team is required for this change.'],
@@ -13,6 +16,8 @@ const databaseErrors = {
   PASSWORD_RESET_RESTRICTED: [403, 'This account requires its own password change or owner recovery.'],
   MEMBER_NOT_FOUND: [404, 'This membership was not found in the selected roster.'],
   CATEGORY_NOT_FOUND: [404, 'This category was not found in the selected team.'],
+  CATEGORY_CHANGED: [409, 'This category was renamed. Refresh and review it before deleting.'],
+  CATEGORY_HAS_MATCHES: [409, 'Remove all matches in this category, including archived matches, and finish their video cleanup before deleting the category.'],
   CATEGORY_NAME_TAKEN: [409, 'A category already uses this name in the team.'],
   MEMBERSHIP_UNAVAILABLE: [409, 'This account already has a membership. An admin can reactivate it if needed.'],
   LAST_ADMIN: [409, 'Keep at least one active admin on the team.'],
@@ -37,6 +42,10 @@ export class AccountsRepository {
     return this.rpc<string>('app_save_category', { p_team: team, p_category: category, p_name: name });
   }
 
+  removeCategory(team: string, category: string, remove: boolean, name: string | null = null) {
+    return this.rpc<CategoryDependencies>('app_category_removal', { p_team: team, p_category: category, p_delete: remove, p_name: name });
+  }
+
   directory(team: string, query: { q?: string | undefined; role?: Role | undefined; category?: string | undefined; status?: 'active' | 'inactive' | undefined; after?: string | undefined }) {
     return this.rpc<Member[]>('app_team_directory', {
       p_team: team, p_search: query.q ?? '', p_role: query.role ?? null, p_category: query.category ?? null,
@@ -50,6 +59,19 @@ export class AccountsRepository {
 
   assignPlayer(team: string, category: string, memberId: string) {
     return this.rpc('app_assign_existing_player', { p_team: team, p_category: category, p_member: memberId });
+  }
+
+  bulkNames(team: string, categories: string[], names: string[]) {
+    return this.rpc<Record<string, BulkNameStatus>>('app_bulk_player_names', { p_team: team, p_categories: categories, p_names: names });
+  }
+
+  bulkCreate(team: string, categories: string[], attempt: string, username: string, name: string, finish: boolean) {
+    return this.rpc<{ memberId: string | null; userId: string | null }>('app_bulk_player_create',
+      { p_team: team, p_categories: categories, p_attempt: attempt, p_username: username, p_name: name, p_finish: finish });
+  }
+
+  bulkAssign(team: string, categories: string[], username: string) {
+    return this.rpc<string>('app_bulk_assign_player', { p_team: team, p_categories: categories, p_username: username });
   }
 
   checkProvisioning(team: string, category: string, role: 'player' | 'coach', username: string) {
@@ -85,8 +107,8 @@ export class AccountsRepository {
     if (!response.ok) throw new Error('Password reset lease cleanup failed');
   }
 
-  async createIdentity(email: string, password: string) {
-    const response = await this.request('auth/v1/admin/users', 'POST', { email, password, email_confirm: true });
+  async createIdentity(email: string, password: string, attempt?: string) {
+    const response = await this.request('auth/v1/admin/users', 'POST', { email, password, email_confirm: true, ...(attempt && { app_metadata: { game_review_bulk_row: attempt } }) });
     const data = await response.json().catch(() => null);
     if (!response.ok) {
       const code = data?.error_code ?? data?.code;

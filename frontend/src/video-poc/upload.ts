@@ -1,4 +1,4 @@
-import { newRecording, partBytes } from '../../../shared/contracts/video-poc';
+import { newRecording, partBytes, uploadPartTimeoutMs } from '../../../shared/contracts/video-poc';
 import type { Recording, SignedVideoUrl } from '../../../shared/contracts/video-poc';
 type UploadApi = <T>(path: string, init?: RequestInit) => Promise<T>;
 
@@ -68,7 +68,7 @@ function putPart(url: string, blob: Blob, signal: AbortSignal, report: (bytes: n
     const xhr = new XMLHttpRequest();
     const onAbort = () => xhr.abort();
     xhr.open('PUT', url);
-    xhr.timeout = 600_000;
+    xhr.timeout = uploadPartTimeoutMs;
     xhr.upload.onprogress = (event) => report(event.loaded);
     xhr.onload = () => {
       if (xhr.status >= 200 && xhr.status < 300) {
@@ -91,14 +91,20 @@ async function transferPart(api: UploadApi, id: string, number: number, blob: Bl
   for (let attempt = 1; ; attempt++) {
     const { url } = await api<SignedVideoUrl>(`/${id}/parts/${number}`, { method: 'POST', signal });
     try {
-      return await putPart(url, blob, signal, report);
+      await putPart(url, blob, signal, report);
+      break;
     } catch (error) {
-      if (!(error instanceof PartTransferError) || !error.retry || attempt >= 3) throw error;
+      if (!(error instanceof PartTransferError) || !error.retry) throw error;
+      const { completed } = await api<{ completed: number[] }>(`/${id}/parts?part=${number}`, { signal });
+      if (completed.includes(number)) return;
+      if (attempt >= 3) throw error;
       report(0);
       await new Promise((resolve) => window.setTimeout(resolve, 500 * attempt));
       signal.throwIfAborted();
     }
   }
+  const { completed } = await api<{ completed: number[] }>(`/${id}/parts?part=${number}`, { signal });
+  if (!completed.includes(number)) throw new Error('R2 has not confirmed this part. Resume with the original file.');
 }
 
 export async function uploadFile(

@@ -2,7 +2,7 @@
   "id": "/",
   "name": "Football Match Review",
   "short_name": "Match Review",
-  "start_url": "/",
+  "start_url": "/app",
   "scope": "/",
   "display": "standalone",
   "background_color": "#0c1c18",

@@ -5,7 +5,8 @@ import { R2Failure } from './r2-diagnostics';
 import type { R2Object, R2Part, R2VideoStore } from './r2';
 import type { VideoRepository, VideoRow } from './supabase';
 
-type Repository = Pick<VideoRepository, 'get' | 'reserve' | 'claim' | 'change' | 'remove'> & Partial<Pick<VideoRepository, 'list' | 'usage'>>;
+type Repository = Pick<VideoRepository, 'get' | 'reserve' | 'claim' | 'change' | 'remove' | 'partActivity'>
+  & Partial<Pick<VideoRepository, 'list' | 'usage'>>;
 type Storage = Pick<R2VideoStore, 'start' | 'parts' | 'signPart' | 'head' | 'complete' | 'signPlayback' | 'abort' | 'abortUnknown' | 'delete'>;
 
 export async function cleanVideoObject(storage: Pick<Storage, 'abort' | 'abortUnknown' | 'delete' | 'head'>, key: string,
@@ -46,6 +47,11 @@ function verifiedParts(row: VideoRow, parts: R2Part[]) {
   return parts.filter((part) => part.bytes === sizeOfPart(row.size_bytes, part.number)).sort((a, b) => a.number - b.number);
 }
 
+export function observedProgress(size: number, parts: R2Part[]) {
+  return parts.flatMap(({ number, bytes, modified }) =>
+    modified && bytes === sizeOfPart(size, number) ? [{ number, modified }] : []);
+}
+
 export class VideoService {
   constructor(private readonly db: Repository, private readonly storage: Storage, private readonly limit: number, private readonly quotaMessage = 'The DEV storage budget or recording limit is full. Delete test recordings and retry.') {}
 
@@ -83,9 +89,15 @@ export class VideoService {
     return metadata(created);
   }
 
-  async listParts(id: string) {
+  async listParts(id: string, number?: number) {
     const row = await this.uploading(id);
-    const parts = await this.storage.parts(storageKey(row), uploadId(row));
+    if (number !== undefined && (!Number.isSafeInteger(number) || number < 1 || !sizeOfPart(row.size_bytes, number))) {
+      throw new VideoError(422, 'INVALID_PART', 'The part number is outside this recording.');
+    }
+    const parts = await this.storage.parts(storageKey(row), uploadId(row), number);
+    const confirmed = await this.db.partActivity(row, false, observedProgress(row.size_bytes, parts));
+    if (!confirmed) throw busy();
+    if (Date.parse(confirmed) <= Date.now()) throw this.expiredError();
     return { completed: verifiedParts(row, parts).map((part) => part.number) };
   }
 
@@ -93,7 +105,10 @@ export class VideoService {
     const row = await this.uploading(id);
     const bytes = sizeOfPart(row.size_bytes, number);
     if (!Number.isSafeInteger(number) || number < 1 || !bytes) throw new VideoError(422, 'INVALID_PART', 'The part number is outside this recording.');
-    const expiresIn = Math.max(1, Math.min(900, Math.floor((Date.parse(row.expires_at) - Date.now()) / 1000)));
+    if (expired(row)) throw this.expiredError();
+    const deadline = await this.db.partActivity(row, true, []);
+    if (!deadline) throw busy();
+    const expiresIn = Math.max(1, Math.min(900, Math.floor((Date.parse(deadline) - Date.now()) / 1000)));
     return this.storage.signPart(storageKey(row), uploadId(row), number, bytes, expiresIn);
   }
 
@@ -146,6 +161,26 @@ export class VideoService {
     await this.db.remove(claimed);
   }
 
+  async expireLab(id: string, repository: VideoRepository) {
+    const row = await repository.claimExpired(id);
+    if (!row) return 'busy';
+    const key = storageKey(row);
+    if (row.status === 'uploading' && row.upload_id) {
+      const parts = await this.storage.parts(key, row.upload_id, undefined, true);
+      if (await repository.reconcileExpired(row, observedProgress(row.size_bytes, parts))) return 'resumed';
+    } else if (row.status === 'completing') {
+      const object = await this.storage.head(key);
+      if (object?.bytes === row.size_bytes && object.type === 'video/mp4') {
+        await this.finish(row, object);
+        return 'recovered';
+      }
+    }
+    const deleting = await repository.change(row, { status: 'deleting' });
+    await cleanVideoObject(this.storage, key, true, deleting.upload_id);
+    await repository.remove(deleting);
+    return 'deleted';
+  }
+
   private async finish(row: VideoRow, object: R2Object | null) {
     if (!object) throw new VideoError(502, 'OBJECT_UNCONFIRMED', 'R2 has not confirmed the completed object. Retry completion after the operation timeout.');
     if (object.bytes !== row.size_bytes || object.type !== 'video/mp4') {
@@ -169,7 +204,6 @@ export class VideoService {
   private async uploading(id: string) {
     const row = await this.requireRow(id);
     if (row.status !== 'uploading') throw new VideoError(409, 'UPLOAD_UNAVAILABLE', 'This recording is not accepting parts. Refresh the list.');
-    if (expired(row)) throw this.expiredError();
     return row;
   }
 

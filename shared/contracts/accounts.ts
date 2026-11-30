@@ -24,6 +24,7 @@ export const directorySearch = z.strictObject({
 
 export type MemberUpdate = z.infer<typeof updateMember>;
 export type Role = z.infer<typeof membershipRole>;
+export type CategoryDependencies = { players: number; coaches: number; matches: number; pendingUploads: number; pendingCleanup: number };
 export type Category = { id: string; name: string };
 export type Team = { id: string; name: string; role: Role; categories: Category[] };
 export type AccountIdentity = { userId: string; username: string | null; displayName: string | null; teams: Team[] };
@@ -33,3 +34,15 @@ export type Member = PlayerOption & MemberUpdate & { userId: string; categoryIds
 export type Page<T> = { members: T[]; next: string | null };
 export type RosterPage = Page<Member>;
 export type PasswordSession = { access_token: string; refresh_token: string };
+
+export const maxBulkPlayers = 30;
+const bulkCategories = z.array(entityId).check(z.minLength(1), z.maxLength(12));
+export const bulkPlayerNames = z.strictObject({
+  categoryIds: bulkCategories, usernames: z.array(username).check(z.minLength(1), z.maxLength(maxBulkPlayers)),
+});
+export const bulkPlayer = z.discriminatedUnion('action', [
+  z.strictObject({ action: z.literal('create'), categoryIds: bulkCategories, attemptId: entityId, ...createMember.shape, role: z.literal('player') }),
+  z.strictObject({ action: z.literal('assign'), categoryIds: bulkCategories, username }),
+]);
+export type BulkNameStatus = 'available' | 'existing' | 'taken';
+export type BulkPlayerResult = { id: string; credentialsConfirmed?: boolean };

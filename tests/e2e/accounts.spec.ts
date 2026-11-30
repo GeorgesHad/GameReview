@@ -49,6 +49,10 @@ test('protects routes, persists team and session across reload, and signs out', 
     return route.fulfill({ json: { members: [], next: null } });
   });
 
+  await page.route(`**/api/v1/teams/*/categories/*/matches`, (route) => route.fulfill({ json: { items: [], next: null } }));
+  await page.route(`**/api/v1/teams/*/categories/*/matches/storage`, (route) =>
+    route.fulfill({ json: { used: 0, reserved: 0, cleanup: 0, limit: 250_000_000 } }));
+
   let assigned = false;
   await page.route(`**/api/v1/teams/${adminTeam}/members*`, async (route) => {
     const url = new URL(route.request().url());
@@ -82,9 +86,10 @@ test('protects routes, persists team and session across reload, and signs out', 
   await signIn('wrong-password');
   await expect(page.getByRole('alert')).toContainText('Sign-in failed');
   await signIn(password);
-  await expect(page.getByRole('heading', { name: 'Category roster' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Create account' })).toBeEnabled();
+  await expect(page.getByRole('heading', { name: 'Choose a category' })).toBeVisible();
+  expect(rosterCalls).toBe(0);
   await page.getByLabel('Active category').selectOption(senior);
+  await expect(page.getByRole('heading', { name: 'Category roster' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Create account' })).toBeEnabled();
   await page.reload();
   await expect(page.getByLabel('Active category')).toHaveValue(senior);

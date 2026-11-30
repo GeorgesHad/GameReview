@@ -31,6 +31,7 @@ function setup(rowInitial = row) {
   let current: VideoRow | undefined = { ...rowInitial };
   const db = {
     list: vi.fn(async () => current ? [current] : []), usage: vi.fn(async () => current?.size_bytes ?? 0),
+    partActivity: vi.fn(async (record: VideoRow) => record.expires_at),
     get: vi.fn(async () => current), reserve: vi.fn(async (): Promise<{ result: 'existing' | 'created'; row: VideoRow }> => ({ result: 'existing', row: rowInitial })),
     claim: vi.fn(async (record: VideoRow, status: 'completing' | 'deleting'): Promise<VideoRow | undefined> => {
       current = { ...record, status, busy_until: new Date(Date.now() + 60_000).toISOString() };
@@ -272,4 +273,23 @@ describe('multipart lifecycle', () => {
     expect(second.r2.abortUnknown).toHaveBeenCalledWith(id);
     expect(second.db.remove).toHaveBeenCalledOnce();
   });
+});
+
+it('reads a single provider part with its modification time and treats only verified missing uploads as absent', async () => {
+  const modified = '2026-11-29T21:00:00.000Z';
+  const provider = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(new Response(`<ListPartsResult><IsTruncated>true</IsTruncated><Part>
+      <PartNumber>2</PartNumber><Size>10</Size><ETag>"abc"</ETag><LastModified>${modified}</LastModified>
+      </Part></ListPartsResult>`))
+    .mockResolvedValueOnce(new Response('<Error><Code>NoSuchUpload</Code></Error>', { status: 404 }))
+    .mockResolvedValueOnce(new Response('<Error><Code>NoSuchBucket</Code></Error>', { status: 404 }));
+  vi.stubGlobal('fetch', provider);
+  const store = new R2VideoStore(videoConfig(env)!, 'app-fixture');
+  expect(await store.parts(id, 'provider-upload', 2)).toEqual([{ number: 2, bytes: 10, etag: '"abc"', modified }]);
+  const request = provider.mock.calls[0]?.[0] as Request;
+  expect(Object.fromEntries(new URL(request.url).searchParams)).toEqual({
+    uploadId: 'provider-upload', 'max-parts': '1', 'part-number-marker': '1',
+  });
+  await expect(store.parts(id, 'provider-upload', undefined, true)).resolves.toEqual([]);
+  await expect(store.parts(id, 'provider-upload', undefined, true)).rejects.toMatchObject({ category: 'bucket_not_found' });
 });
