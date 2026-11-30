@@ -105,6 +105,8 @@ In **Cloudflare Workers & Pages → football-match-review-dev → Settings → V
 
 The retired lab's historical migrations stay in the DEV migration history. Completed lab objects still count toward the cap, and the existing `VIDEO_POC_TEAM_ID` enables scheduled cleanup of expired legacy uploads. The app build still uses the existing GitHub public Supabase variables listed above. [Cost and usage](docs/operations.md#cost-and-usage)
 
+New match recordings and restorations upload in parallel using one to ten 32 MiB transfer slots, depending on the number of parts. The progress display shows confirmed parts and active slots. Use **Pause upload** to stop transfers and **Resume upload** with the same original file to continue from R2's confirmed parts. [Multipart behavior and local benchmark](docs/operations.md#multipart-inactivity-and-the-r2-fallback)
+
 ### Diagnose a failed R2 upload
 
 In Cloudflare **Workers & Pages → football-match-review-dev → Observability → Logs**, filter for `event = "r2.operation"` and `requestId` equal to the ID from the `X-Request-ID` response header. For the initial upload, add `operation = "CreateMultipartUpload"`. For failures only, add `outcome = "error"`. Inspect `category`, `stage`, `providerStatus`, `providerCode`, `providerRequestId` or `providerRayId`, `exceptionType`, `reason`, and `durationMs`. Presigning does not contact R2, so its provider fields are empty. For CPU usage, inspect the invocation's `$workers.cpuTimeMs` and `$workers.outcome` separately. The R2 duration is wall time.

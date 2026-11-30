@@ -2,6 +2,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import { PGlite } from '@electric-sql/pglite';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import app from '../../backend/src';
+import { partBytes } from '../../shared/contracts/video-poc';
 import type { ImportPreview, Note } from '../../shared/contracts/matches';
 import { parseNotesCsv } from '../../backend/src/matches/csv';
 
@@ -691,6 +692,92 @@ it('renews a permanent upload only for new provider parts and fences cleanup acr
   const held = await sql<{ cleanup: number }>('select app_storage_totals() as value');
   await finishAsset(asset!, abandoned!.token, 'deleted');
   expect(await totals()).toMatchObject({ cleanup: held.cleanup - 140 * 1024 * 1024 });
+});
+
+it('serializes overlapping match part confirmations and completes in numerical order', async () => {
+  const match = await makeMatch();
+  const rec = id(185);
+  const size = 2 * partBytes + 1024;
+  const { row } = await uploads<{ row: Upload & { asset_id: string } }>(match, rec, 'reserve', reserve('parallel.mp4', size, 900_000_000));
+  const asset = row.asset_id;
+  await uploads(match, rec, 'change', { ...state(row), status: 'uploading', upload_id: 'parallel-upload' });
+  await db.query("update upload_sessions set created_at = now() - interval '3 hours', expires_at = now() + interval '2 hours' where asset_id=$1", [asset]);
+
+  const env = { APP_ENV: 'local', SUPABASE_URL: 'https://fixture.supabase.co', SUPABASE_PUBLISHABLE_KEY: 'fixture-publishable',
+    SUPABASE_SERVER_SECRET_KEY: 'fixture-server-key', R2_ACCOUNT_ID: 'a'.repeat(32), R2_BUCKET_NAME: 'fixture-bucket',
+    R2_ACCESS_KEY_ID: 'fixture-access', R2_SECRET_ACCESS_KEY: 'fixture-secret' } as const;
+  const claim = { sub: coach, iss: `${env.SUPABASE_URL}/auth/v1`, aud: 'authenticated', exp: Date.now() / 1000 + 600 };
+  const headers = { Authorization: `Bearer a.${Buffer.from(JSON.stringify(claim)).toString('base64url')}.b` };
+  const base = `/api/v1/teams/${team}/categories/${category}/matches/${match}/recordings/${rec}`;
+  const pending = new Map<number, (response: Response) => void>();
+  let completeBody = '';
+  const recent = new Date(Date.now() - 3600_000).toISOString();
+  const earlier = new Date(Date.parse(recent) - 3600_000).toISOString();
+  const part = (number: number) => `<Part><PartNumber>${number}</PartNumber><Size>${number === 3 ? 1024 : partBytes}</Size><ETag>"abcd${number}"</ETag><LastModified>${number === 2 ? recent : earlier}</LastModified></Part>`;
+  const parts = (...numbers: number[]) => new Response(`<ListPartsResult><IsTruncated>false</IsTruncated>${numbers.map(part).join('')}</ListPartsResult>`);
+  vi.stubGlobal('fetch', vi.fn(async (input: URL | Request, init?: RequestInit) => {
+    if (input instanceof Request) {
+      const url = new URL(input.url);
+      expect(url.pathname).toBe(`/fixture-bucket/recordings/${rec}.mp4`);
+      if (input.method === 'HEAD') return completeBody
+        ? new Response(null, { headers: { 'Content-Length': String(size), 'Content-Type': 'video/mp4' } })
+        : new Response(null, { status: 404 });
+      if (input.method === 'POST') {
+        completeBody = await input.text();
+        return new Response('<CompleteMultipartUploadResult><ETag>abcd</ETag></CompleteMultipartUploadResult>');
+      }
+      if (!url.searchParams.has('part-number-marker')) return parts(3, 1, 2);
+      const number = Number(url.searchParams.get('part-number-marker')) + 1;
+      expect(url.searchParams.get('max-parts')).toBe('1');
+      return new Promise<Response>((resolve) => pending.set(number, resolve));
+    }
+    if (input.pathname === '/auth/v1/user') return Response.json({ id: coach });
+    const { p_actor, p_team, p_category, p_match, p_recording, p_asset, p_sign, p_parts, p_action, p_data } = JSON.parse(String(init?.body));
+    expect({ p_actor, p_team, p_category, p_match, p_recording }).toEqual({ p_actor: coach, p_team: team, p_category: category, p_match: match, p_recording: rec });
+    if (input.pathname === '/rest/v1/rpc/app_match_upload') return Response.json(await uploads(match, rec, p_action, p_data));
+    expect(input.pathname).toBe('/rest/v1/rpc/app_match_part_activity');
+    return Response.json(await sql('select app_match_part_activity($1,$2,$3,$4,$5,$6,$7,$8) as value',
+      p_actor, p_team, p_category, p_match, p_recording, p_asset, p_sign, JSON.stringify(p_parts)));
+  }));
+
+  type Progress = { confirmed: number[]; deadline: string; lease: string };
+  const session = () => sql<Progress>(`select jsonb_build_object('confirmed',confirmed_parts,'deadline',expires_at,'lease',part_until)
+    as value from upload_sessions where asset_id=$1`, asset);
+  const request = (path: string, method = 'GET') => app.request(base + path, { headers, method }, env);
+  try {
+    const before = await session();
+    expect((await Promise.all([1, 2, 3].map((number) => request(`/parts/${number}`, 'POST')))).every((response) => response.ok)).toBe(true);
+    const signed = await session();
+    expect(signed.deadline).toBe(before.deadline);
+    expect(Date.parse(signed.lease)).toBeGreaterThan(Date.now() + 2 * 3600_000);
+    const lookup = [1, 2, 3].map((number) => request(`/parts?part=${number}`));
+    await vi.waitFor(() => expect(pending.size).toBe(3));
+    pending.get(2)!(parts(2));
+    expect(await (await lookup[1]!).json()).toEqual({ completed: [2] });
+    pending.get(3)!(parts(3));
+    pending.get(1)!(parts(1));
+    expect(await (await lookup[2]!).json()).toEqual({ completed: [3] });
+    expect(await (await lookup[0]!).json()).toEqual({ completed: [1] });
+    const merged = await session();
+    expect(merged.confirmed).toEqual([1, 2, 3]);
+    expect(Date.parse(merged.deadline)).toBe(Date.parse(recent) + 24 * 3600_000);
+    expect(merged.lease).toBe(signed.lease);
+    await db.query("update upload_sessions set expires_at = now() - interval '1 minute' where asset_id=$1", [asset]);
+    expect(await claimAsset(asset, 'cleanup')).toBeNull();
+    await db.query('update upload_sessions set expires_at=$2 where asset_id=$1', [asset, merged.deadline]);
+    const complete = await request('/complete', 'POST');
+    expect(complete.status).toBe(200);
+    expect(await complete.json()).toMatchObject({ status: 'ready', size });
+    expect(completeBody).toBe('<CompleteMultipartUpload>' + [1, 2, 3].map((number) =>
+      `<Part><PartNumber>${number}</PartNumber><ETag>"abcd${number}"</ETag></Part>`).join('') + '</CompleteMultipartUpload>');
+  } finally {
+    for (const [number, resolve] of pending) resolve(parts(number));
+    vi.unstubAllGlobals();
+    await db.query('delete from upload_sessions where asset_id=$1', [asset]);
+    await db.query('delete from recording_assets where id=$1', [asset]);
+    await db.query('delete from recordings where id=$1', [rec]);
+    await db.query('delete from matches where id=$1', [match]);
+  }
 });
 
 it('renews restoration and DEV lab uploads using the same inactivity policy', async () => {
