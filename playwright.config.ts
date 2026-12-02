@@ -6,6 +6,7 @@ const baseURL = 'http://127.0.0.1:4173';
 export default defineConfig({
   testDir: './tests/e2e',
   forbidOnly: Boolean(process.env.CI),
+  ...(process.env.GITHUB_ACTIONS && { reporter: [['dot'], ['github']] }),
   use: {
     baseURL,
     trace: 'retain-on-failure',
