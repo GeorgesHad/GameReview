@@ -122,7 +122,7 @@ export function PlayerReview({ path, match }: { path: string; match: MatchDetail
       <button className="lab-button" onClick={() => { setError(''); setRevision((value) => value + 1); }}>Retry notes</button>
     </div> : !notes && <p role="status">Loading your notes…</p>}
     {recordings.length > 0 && (mode === 'full' || notes) && <VideoPlayer key={mode} path={path} recordings={recordings}
-      notes={ordered} visibleNotes={visibleNotes} onNoteOpened={openNote} clipAction={clipAction}
+      notes={ordered} visibleNotes={visibleNotes} noteFilter={filter} onNoteOpened={openNote} clipAction={clipAction}
       mode={mode} initialRecording={mode === 'full' ? recordings[0]?.id : undefined} />}
   </div>;
 }

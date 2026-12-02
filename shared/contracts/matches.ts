@@ -72,6 +72,7 @@ export type Note = Omit<NoteInput, 'players'> & {
 export type NoteViewingSummary = { id: string; name: string; viewed: number; total: number };
 export type NoteRecipient = { id: string; name: string; viewedAt: string | null };
 export type NoteClipGrant = { url: string; expiresIn: number; size: number; startMs: number; endMs: number; asset: string };
+export type RecordingShare = { url: string; expiresIn: number; expiresAt: string };
 export type RecordingMapping = z.infer<typeof recordingMapping>;
 export type NoteRecordingResult = { moved: number } | { conflicts: { id: string; endMs: number }[]; durationMs: number };
 export type ImportRow = {

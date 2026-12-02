@@ -107,9 +107,15 @@ test('downloads a standalone note clip directly over bounded ranges and tracks o
     await note.click();
     await expect(page.getByRole('heading', { name: 'My notes (2)' })).toBeVisible();
     expect(viewed).toEqual(['note-1']);
+    const nav = page.getByRole('group', { name: 'Note navigation' });
+    await expect(nav.getByText(largeFile ? 'Note 1 of 3' : 'Note 2 of 3')).toBeVisible();
+    await nav.getByRole('button', { name: largeFile ? 'Next note' : 'Previous note' }).click();
+    await expect(page.getByRole('complementary', { name: 'Active note' })).toContainText('Late run');
+    await expect(nav.getByText(largeFile ? 'Note 2 of 3' : 'Note 1 of 3')).toBeVisible();
+    await expect.poll(() => viewed).toEqual(['note-1', 'note-2']);
     await page.getByLabel('Viewing status').selectOption('viewed');
-    await expect(page.getByRole('heading', { name: 'My notes (1)' })).toBeVisible();
-    await expect(note.getByText('Viewed', { exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'My notes (2)' })).toBeVisible();
+    await expect(note.getByText('Viewed · Coach Taylor', { exact: true })).toBeVisible();
   } finally { await media.close(); }
 });
 
@@ -128,7 +134,7 @@ async function setup(page: Page, origin: string, durationMs = 6000, large = fals
     { id: 'note-3', startMs: 1000, endMs: 1600, recording: second, audience: 'category', text: 'Press together' },
     { id: 'note-2', startMs: large ? 220_000 : 2300, endMs: large ? 221_000 : 2900, recording: first, audience: 'assigned', text: 'Late run' },
     { id: 'note-1', startMs: large ? 65_000 : 1000, endMs: large ? 66_000 : 1600, recording: first, audience: 'assigned', text: 'Watch the space', ...noteBounds },
-  ].map((note) => ({ ...note, players: [], publication: 'published' }));
+  ].map((note) => ({ ...note, players: [], publication: 'published', publisher: 'Coach Taylor' }));
 
   await page.route(`${auth}/**`, (route) => {
     const headers = { 'Access-Control-Allow-Origin': 'http://127.0.0.1:4173', 'Access-Control-Allow-Methods': 'GET, OPTIONS',
@@ -165,10 +171,92 @@ async function setup(page: Page, origin: string, durationMs = 6000, large = fals
   await page.getByRole('button', { name: 'Sign in' }).click();
   await page.getByLabel('Active category').selectOption(category);
   await expect(page.getByText(/2–1.*Cup/)).toBeVisible();
-  await page.getByRole('link', { name: 'Green Rovers' }).click();
+  const card = page.getByRole('link', { name: `${role === 'coach' ? 'Manage match' : 'Review match'} · Green Rovers` });
+  await expect(card.locator('.match-pitch')).toBeVisible();
+  await expect(card).toContainText('Senior');
+  await expect(card).toContainText('2026-11-29');
+  await expect(page.locator('video, img')).toHaveCount(0);
+  expect(signed).toEqual([]);
+  await card.click();
   await expect(page.getByRole('heading', { name: role === 'coach' ? 'Recordings' : 'My notes (3)' })).toBeVisible();
   return signed;
 }
+
+test('generates a share link only on explicit staff request', async ({ page }) => {
+  const media = await rangeServer('tests/fixtures/video-poc.mp4', false);
+  try {
+    let shares = 0;
+    const shareRequests: string[] = [];
+    page.on('request', (request) => {
+      if (new URL(request.url()).pathname.endsWith('/share')) shareRequests.push(request.method());
+    });
+    const signed = await setup(page, media.origin, 6000, false, 'coach');
+    await page.route(`**${base}/${match}/recordings/*/share`, (route) => {
+      shares += 1;
+      expect(route.request().method()).toBe('POST');
+      expect(route.request().url()).toContain(`/${first}/share`);
+      return route.fulfill({ json: { url: `${media.origin}/${first}.mp4?fixture=share`, expiresIn: 604800, expiresAt: '2026-12-09T12:00:00Z' } });
+    });
+    const row = page.locator('article').filter({ has: page.getByRole('heading', { name: 'First half', exact: true }) });
+    const disclosure = row.getByText('Share recording', { exact: true });
+    const generate = row.getByRole('button', { name: 'Generate download link' });
+    await expect(generate).toBeHidden();
+    await disclosure.click();
+    await expect(generate).toBeVisible();
+    expect(shares).toBe(0);
+    expect(shareRequests).toEqual([]);
+    await generate.click();
+    await expect(row.getByLabel('Download link')).toHaveValue(`${media.origin}/${first}.mp4?fixture=share`);
+    await expect(row.locator('time')).toHaveAttribute('datetime', '2026-12-09T12:00:00Z');
+    await expect(row.getByRole('button', { name: 'Copy link' })).toBeVisible();
+    await disclosure.click();
+    await expect(row.getByLabel('Download link')).toBeHidden();
+    expect(shares).toBe(1);
+    expect(shareRequests).toEqual(['POST']);
+    expect(signed).toEqual([]);
+    expect(media.requests).toEqual([]);
+  } finally { await media.close(); }
+});
+
+test('toggles playback at the center and skips at either edge with double taps', async ({ page, isMobile }) => {
+  const media = await rangeServer('tests/fixtures/video-poc.mp4', false);
+  try {
+    const signed = await setup(page, media.origin);
+    await page.getByRole('button', { name: 'Watch match' }).click();
+    await page.getByLabel('Speed').selectOption('0.25');
+    const viewport = page.getByLabel('Video viewport');
+    await viewport.scrollIntoViewIfNeeded();
+    const box = (await viewport.boundingBox())!;
+    const y = box.y + box.height * 0.43;
+    const tap = (x: number) => isMobile ? page.touchscreen.tap(x, y) : page.mouse.click(x, y);
+    const double = async (x: number) => { if (isMobile) { await tap(x); await tap(x); } else await page.mouse.dblclick(x, y); };
+    const video = page.locator('video');
+    const center = box.x + box.width / 2;
+    await expect(video).toHaveJSProperty('paused', false);
+    await tap(center);
+    await expect(video).toHaveJSProperty('paused', true);
+    await video.evaluate((node) => {
+      const media = node as HTMLVideoElement;
+      media.currentTime = 3;
+    });
+    await double(box.x + box.width * 0.15);
+    await expect(page.locator('.player-feedback')).toHaveText('−10 s');
+    await expect(video).toHaveJSProperty('paused', true);
+    await expect.poll(() => video.evaluate((node) => (node as HTMLVideoElement).currentTime)).toBeCloseTo(0);
+    await double(box.x + box.width * 0.85);
+    await expect(page.locator('.player-feedback')).toHaveText('+10 s');
+    await expect(video).toHaveJSProperty('paused', true);
+    await expect.poll(() => video.evaluate((node) => (node as HTMLVideoElement).currentTime)).toBeCloseTo(6);
+    await double(box.x + box.width * 0.15);
+    await expect.poll(() => video.evaluate((node) => (node as HTMLVideoElement).currentTime)).toBeCloseTo(0);
+    await tap(center);
+    await expect(video).toHaveJSProperty('paused', false);
+    await double(box.x + box.width * 0.15);
+    await expect(video).toHaveJSProperty('paused', false);
+    await expect(page.locator('.player-feedback.back')).toHaveCount(0);
+    expect(signed).toEqual([first]);
+  } finally { await media.close(); }
+});
 
 test('reviews matching drafts alongside the video and moves between them across pages', async ({ page, isMobile }) => {
   const media = await rangeServer('tests/fixtures/video-poc.mp4', false);
@@ -305,7 +393,7 @@ for (const role of ['player', 'coach'] as const) {
   });
 }
 
-test('plays manual and automatic highlights, advances full match video, and supports zoom and cancellation', async ({ page, isMobile }) => {
+test('navigates bounded notes in the overlay and keeps full-recording playback and zoom', async ({ page, isMobile }) => {
   const media = await rangeServer('tests/fixtures/video-poc.mp4', false);
   try {
     const signed = await setup(page, media.origin);
@@ -317,10 +405,25 @@ test('plays manual and automatic highlights, advances full match video, and supp
     await expect(page.getByRole('listitem').first()).toContainText('Watch the space');
     await expect(note('Press together')).toContainText('All players');
 
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.setViewportSize({ width: isMobile ? 390 : 1000, height: 440 });
+    const player = page.getByRole('region', { name: 'Video player' });
+    await note('Late run').scrollIntoViewIfNeeded();
+    await expect(player.getByLabel('Video viewport')).not.toBeInViewport();
     await note('Late run').click();
+    await expect(player.getByLabel('Video viewport')).toBeInViewport();
+    await expect(note('Late run')).toHaveAttribute('aria-current', 'true');
     await expect.poll(() => video.evaluate((item) => (item as HTMLVideoElement).currentTime)).toBeGreaterThanOrEqual(2.3);
     await expect.poll(() => video.evaluate((item) => (item as HTMLVideoElement).paused && Math.abs((item as HTMLVideoElement).currentTime - 2.9) < 0.12)).toBe(true);
     const viewport = page.getByLabel('Video viewport');
+    const nav = page.getByRole('group', { name: 'Note navigation' });
+    await expect(nav.getByText('Note 2 of 3')).toBeVisible();
+    await expect(nav.getByRole('button', { name: 'Show note' })).toHaveAttribute('aria-expanded', 'false');
+    await nav.getByRole('button', { name: 'Show note' }).click();
+    const overlay = page.getByRole('complementary', { name: 'Active note' });
+    await expect(overlay).toContainText('Late run');
+    await expect(overlay).toContainText('Coach Taylor');
+    await nav.getByRole('button', { name: 'Hide note' }).click();
     const before = signed.length;
     await expect.poll(() => media.active(`/${first}.mp4`)).toBe(0);
     const mediaBefore = media.requests.length;
@@ -338,7 +441,7 @@ test('plays manual and automatic highlights, advances full match video, and supp
     } else {
       await viewport.hover();
       await page.mouse.wheel(0, -1200);
-      await expect(page.getByLabel('Video magnification')).toHaveText('4×');
+      await expect(page.getByRole('button', { name: 'Reset zoom' })).toHaveText('4×');
       const box = (await viewport.boundingBox())!;
       await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
       await page.mouse.down();
@@ -347,26 +450,27 @@ test('plays manual and automatic highlights, advances full match video, and supp
       await expect(video).not.toHaveCSS('transform', 'matrix(4, 0, 0, 4, 0, 0)');
     }
     await page.getByRole('button', { name: 'Reset zoom' }).click();
-    await expect(page.getByLabel('Video magnification')).toHaveText('1×');
+    await expect(page.getByRole('button', { name: 'Reset zoom' })).toHaveCount(0);
     expect(signed).toHaveLength(before);
     expect(media.requests).toHaveLength(mediaBefore);
     await page.getByRole('button', { name: 'Fullscreen', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Exit fullscreen' })).toBeVisible();
-    await page.getByRole('button', { name: 'Zoom in' }).click();
-    await expect(page.getByLabel('Video magnification')).toHaveText('1.25×');
+    await nav.getByRole('button', { name: 'Previous note' }).click();
+    await expect(overlay).toContainText('Watch the space');
+    await expect(nav.getByText('Note 1 of 3')).toBeVisible();
+    await expect(nav.getByRole('button', { name: 'Previous note' })).toBeDisabled();
     await page.getByRole('button', { name: 'Exit fullscreen' }).click();
-
-    await page.getByRole('button', { name: 'Replay highlight' }).click();
-    await expect.poll(() => video.evaluate((item) => (item as HTMLVideoElement).paused)).toBe(false);
-    await page.getByRole('button', { name: 'Pause', exact: true }).click();
-    await expect.poll(() => video.evaluate((item) => (item as HTMLVideoElement).paused)).toBe(true);
-    await page.getByRole('button', { name: 'Play all highlights' }).click();
-    await expect(note('Watch the space')).toHaveAttribute('aria-current', 'true');
-    await page.getByRole('button', { name: 'Next highlight' }).click();
-    await expect(note('Late run')).toHaveAttribute('aria-current', 'true');
-    await expect(note('Press together')).toHaveAttribute('aria-current', 'true', { timeout: 6000 });
+    await nav.getByRole('button', { name: 'Next note' }).click();
+    await expect(overlay).toContainText('Late run');
+    await nav.getByRole('button', { name: 'Next note' }).click();
+    await expect(overlay).toContainText('Press together');
+    await expect(note('Press together')).toHaveAttribute('aria-current', 'true');
+    await expect(nav.getByText('Note 3 of 3')).toBeVisible();
+    await expect(nav.getByRole('button', { name: 'Next note' })).toBeDisabled();
     await expect.poll(() => video.evaluate((item) => (item as HTMLVideoElement).paused && Math.abs((item as HTMLVideoElement).currentTime - 1.6) < 0.12)).toBe(true);
     expect(signed).toEqual([first, second]);
+    await expect(page.getByRole('button', { name: /Play all highlights|Next highlight|Zoom in|Zoom out/ })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Next note' })).toHaveCount(1);
 
     await page.getByRole('button', { name: 'Watch match' }).click();
     await expect(video).toHaveAttribute('src', new RegExp(first));
@@ -393,11 +497,10 @@ for (const role of ['player', 'coach'] as const) {
       const playerFits = () => card.evaluate((element) => ({
         horizontal: element.scrollWidth - element.clientWidth, vertical: element.scrollHeight - element.clientHeight,
       }));
-      const lastControl = role === 'coach' ? page.getByRole('slider', { name: 'Volume' })
-        : page.getByRole('button', { name: 'Next highlight' });
-      for (const [width, height] of [[390, 720], [844, 340]] as const) {
+      const lastControl = role === 'coach' ? page.getByRole('button', { name: 'Mute' })
+        : page.getByRole('button', { name: 'Next note' });
+      for (const [width, height] of [[320, 640], [390, 720], [844, 340]] as const) {
         await page.setViewportSize({ width, height });
-        await page.getByRole('button', { name: 'Zoom in' }).click();
         await expect(viewport).toHaveCSS('overflow', 'clip');
         expect(await playerFits()).toEqual({ horizontal: 0, vertical: 0 });
         await lastControl.scrollIntoViewIfNeeded();
@@ -436,7 +539,8 @@ test('uses real HTTP ranges when jumping to separate highlights', async ({ page 
       await expect.poll(() => video.evaluate((item) => (item as HTMLVideoElement).currentTime)).toBeGreaterThanOrEqual(start - 0.05);
       await expect.poll(() => video.evaluate((item, boundary) => (item as HTMLVideoElement).paused && Math.abs((item as HTMLVideoElement).currentTime - boundary) < 0.15, end)).toBe(true);
     }
-    await page.getByRole('button', { name: 'Stop video' }).click();
+    await page.getByRole('button', { name: 'Watch match' }).click();
+    await page.getByRole('button', { name: 'Watch my highlights' }).click();
     await expect.poll(() => media.active(`/${first}.mp4`)).toBe(0);
     expect(media.requests.some((request) => request.ranged)).toBe(true);
     if (large) {
@@ -469,19 +573,15 @@ test('overlays the clock and auto-hides controls without replacing or pausing th
     const exit = page.getByRole('button', { name: 'Exit fullscreen' });
     const clock = page.getByLabel('Current playback time');
     await expect(exit).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Show playback controls' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Pause', exact: true })).toHaveCount(0);
+    await expect(page.locator('.player-controls')).toHaveCSS('opacity', '0');
     await expect(clock).not.toHaveText('00:00:00');
     await expect.poll(() => video.evaluate((item) => (item as HTMLVideoElement).paused)).toBe(false);
     const stage = page.getByLabel('Video viewport');
     if (isMobile) await stage.tap();
     else await stage.click();
-    await page.getByRole('button', { name: 'Pause', exact: true }).click();
+    await expect(page.locator('.player-controls')).toHaveCSS('opacity', '1');
     await expect.poll(() => video.evaluate((item) => (item as HTMLVideoElement).paused)).toBe(true);
     const before = await video.evaluate((item) => (item as HTMLVideoElement).currentTime);
-    if (isMobile) await stage.tap();
-    else await stage.click();
-    await expect(page.getByRole('button', { name: 'Show playback controls' })).toBeVisible();
     await expect(clock).toBeInViewport();
     if (isMobile) {
       const box = (await stage.boundingBox())!;
@@ -497,7 +597,7 @@ test('overlays the clock and auto-hides controls without replacing or pausing th
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: center.x + 70, y: center.y + 45, id: 3 }] });
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
       await expect(video).not.toHaveCSS('transform', transform);
-      await expect(page.getByRole('button', { name: 'Show playback controls' })).toBeVisible();
+      await expect(video).toHaveJSProperty('paused', true);
     }
     await exit.click();
     await expect(video).toHaveAttribute('data-original-player', 'true');

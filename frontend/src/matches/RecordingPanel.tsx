@@ -3,6 +3,7 @@ import type { FormEvent } from 'react';
 import { timestamp } from '../../../shared/contracts/matches';
 import type { MatchDetail, MatchRecording } from '../../../shared/contracts/matches';
 import { VideoPlayer } from '../playback/VideoPlayer';
+import { RecordingShare } from './RecordingShare';
 import { applicationApi } from '../application/api';
 import { uploadFile } from '../video-poc/upload';
 import { send } from './api';
@@ -130,6 +131,8 @@ export function RecordingPanel({ path, match, staff, refresh }: {
           <p className="break-all">SHA-256 {item.sha256}</p>
           {leased && <p>Try again after {new Date(item.busyUntil!).toLocaleTimeString()}.</p>}
         </details>}
+        {staff && item.status === 'ready' && match.status !== 'archived' && !match.deleting && !match.archiving &&
+          (!match.expiresAt || Date.parse(match.expiresAt) > now) && <RecordingShare path={`${base}/${item.id}`} />}
         {editable && <div className="flex flex-wrap gap-2">
           <button className="lab-button" aria-label={`Move ${item.title} earlier`} disabled={busy || index === 0} onClick={() => move(index, -1)}>Move earlier</button>
           <button className="lab-button" aria-label={`Move ${item.title} later`} disabled={busy || index === match.recordings.length - 1} onClick={() => move(index, 1)}>Move later</button>

@@ -10,18 +10,18 @@ import { PlayerReview } from './PlayerReview';
 import { Capacity, StorageDetails } from './Capacity';
 import { matchHref, unavailableMatchList } from './navigation';
 
-export function MatchWorkspace({ team, category, staff, matchId, userId, restored, notice }: {
-  team: string; category: string; staff: boolean; matchId: string | undefined; userId: string; restored: boolean; notice: boolean;
+export function MatchWorkspace({ team, category, categoryName, staff, matchId, userId, restored, notice }: {
+  team: string; category: string; categoryName: string; staff: boolean; matchId: string | undefined; userId: string; restored: boolean; notice: boolean;
 }) {
   const base = `/teams/${team}/categories/${category}/matches`;
   return matchId
     ? <MatchDetails path={`${base}/${encodeURIComponent(matchId)}`} href={matchHref(matchId, team, category)}
       staff={staff} team={team} category={category} userId={userId} restored={restored} />
-    : <MatchList base={base} team={team} category={category} staff={staff} notice={notice} />;
+    : <MatchList base={base} team={team} category={category} categoryName={categoryName} staff={staff} notice={notice} />;
 }
 
-function MatchList({ base, team, category, staff, notice }: {
-  base: string; team: string; category: string; staff: boolean; notice: boolean;
+function MatchList({ base, team, category, categoryName, staff, notice }: {
+  base: string; team: string; category: string; categoryName: string; staff: boolean; notice: boolean;
 }) {
   const [archived, setArchived] = useState(() => staff && new URLSearchParams(window.location.search).get('archived') === 'true');
   const [search, setSearch] = useState('');
@@ -62,6 +62,7 @@ function MatchList({ base, team, category, staff, notice }: {
     setArchived(value);
   }
 
+  const action = staff ? 'Manage match' : 'Review match';
   return <section className="lab-panel space-y-4">
     <h2 className="text-xl font-semibold">{staff ? archived ? 'Archived matches' : 'Matches' : 'Match review'}</h2>
     {notice && <p role="status">The previously open match is no longer available.</p>}
@@ -80,10 +81,19 @@ function MatchList({ base, team, category, staff, notice }: {
       <button className="lab-button" disabled={loadingMore}>Search</button>
     </form></FilterDisclosure>}
     {error && <p className="lab-error" role="alert">{error}</p>}
-    {!page ? !error && <p role="status">Loading matches…</p> : page.items.length ? <ul className="divide-y divide-white/15">
-      {page.items.map((item) => <li key={item.id} className="flex flex-wrap items-baseline justify-between gap-2 py-3">
-        <a className="lab-link break-words" href={matchHref(item.id, team, category)}>{item.opponent}</a>
-        <span>{item.date}{item.result && ` · ${item.result}`}{item.competition && ` · ${item.competition}`}{staff && ` · ${matchStatus(item)}`}</span>
+    {!page ? !error && <p role="status">Loading matches…</p> : page.items.length ? <ul className="grid gap-3 lg:grid-cols-2">
+      {page.items.map((item) => <li key={item.id}>
+        <a className="match-card" href={matchHref(item.id, team, category)} aria-label={`${action} · ${item.opponent}`}>
+          <span className="match-pitch" aria-hidden="true"><span /></span>
+          <span className="min-w-0 space-y-1">
+            <span className="block break-words text-lg font-semibold">{item.opponent}</span>
+            <span className="block text-sm text-[#b9c7bc]"><time dateTime={item.date}>{item.date}</time> · {categoryName}{item.venue && ` · ${item.venue}`}</span>
+            {(item.result || item.competition || staff) && <span className="block text-sm">
+              {[item.result, item.competition, staff && matchStatus(item)].filter(Boolean).join(' · ')}
+            </span>}
+          </span>
+          <span className="match-card-action">{action} <span aria-hidden="true">›</span></span>
+        </a>
       </li>)}
     </ul> : <p>{archived ? 'No archived matches found.' : staff ? 'No matches in this category.' : 'No published matches in this category.'}</p>}
     {page?.next && <button className="lab-button" disabled={loadingMore} onClick={() => void next(page.next!)}>More matches</button>}

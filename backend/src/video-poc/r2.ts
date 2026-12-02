@@ -139,6 +139,13 @@ export class R2VideoStore {
     return this.sign('PresignGetObject', id, {}, 'GET', 1800);
   }
 
+  async signDownload(id: string) {
+    const started = Math.floor(Date.now() / 1000) * 1000;
+    const datetime = new Date(started).toISOString().replace(/[:-]|\.\d{3}/g, '');
+    const grant = await this.sign('PresignGetObject', id, {}, 'GET', 604800, undefined, datetime);
+    return { ...grant, expiresAt: new Date(started + grant.expiresIn * 1000).toISOString() };
+  }
+
   private url(id: string | null, query: Record<string, string>) {
     const segments = id ? this.objectKey(id).split('/') : [];
     if (segments.some((segment) => !segment || segment === '.' || segment === '..')) throw malformed('Invalid storage key.');
@@ -148,11 +155,12 @@ export class R2VideoStore {
     return url;
   }
 
-  private sign(operation: R2Operation, id: string, query: Record<string, string>, method: string, expiresIn: number, headers?: HeadersInit) {
+  private sign(operation: R2Operation, id: string, query: Record<string, string>, method: string, expiresIn: number, headers?: HeadersInit, datetime?: string) {
     return this.run(operation, method, async (trace) => {
       const url = this.url(id, { ...query, 'X-Amz-Expires': String(expiresIn) });
       trace.stage = 'signing';
-      const signed = await this.signer.sign(url, { method, ...(headers ? { headers } : {}), redirect: 'manual', aws: { signQuery: true, allHeaders: true } });
+      const signed = await this.signer.sign(url, { method, ...(headers ? { headers } : {}), redirect: 'manual',
+        aws: { signQuery: true, allHeaders: true, ...(datetime && { datetime }) } });
       return { url: signed.url, expiresIn };
     });
   }

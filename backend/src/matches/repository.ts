@@ -98,10 +98,14 @@ export class MatchRepository {
     return this.rpc<{ pending: boolean }>('app_archive_match', { ...this.scope, p_action: action, p_version: version });
   }
 
-  async storage() {
-    await this.rpc<string>('app_match_role', {
+  requireStaff() {
+    return this.rpc<string>('app_match_role', {
       p_actor: this.scope.p_actor, p_team: this.scope.p_team, p_category: this.scope.p_category, p_write: true,
     });
+  }
+
+  async storage() {
+    await this.requireStaff();
     return this.rpc<{ used: number; reserved: number; cleanup: number }>('app_storage_totals', {});
   }
 

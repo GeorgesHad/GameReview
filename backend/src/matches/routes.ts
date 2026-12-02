@@ -202,6 +202,14 @@ matchRoutes.post(`${recording}/playback`, async (c) => {
   return c.json(await storage(c).signPlayback(row.object_key));
 });
 
+matchRoutes.post(`${recording}/share`, async (c) => {
+  const db = await matchRepository(c);
+  await db.requireStaff();
+  const row = await db.matches<VideoRow | null>('playback', { id: recordingId(c) });
+  if (!row?.object_key || row.status !== 'ready') throw new ApiError(404, 'RECORDING_NOT_FOUND', 'This recording is unavailable for sharing.');
+  return c.json(await storage(c).signDownload(row.object_key));
+});
+
 matchRoutes.get(notes, async (c) => {
   const db = await matchRepository(c);
   const filter = (key: string) => c.req.query(key) ? id(c.req.query(key)) : null;

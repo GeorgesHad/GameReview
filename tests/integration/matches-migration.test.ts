@@ -136,6 +136,72 @@ it('scopes CRUD to allowed categories and roles', async () => {
   await expect(matches(coach, match, 'detail')).rejects.toMatchObject({ message: 'MATCH_NOT_FOUND' });
 });
 
+it('shares only the current ready object with scoped staff for exactly seven days', async () => {
+  const match = await makeMatch();
+  const recording = id(991);
+  await readyRecording(match, recording, 5000, 'Share fixture');
+  const restoredKey = `recordings/${id(992)}.mp4`;
+  await db.query('update public.recording_assets set object_key = $1 where recording_id = $2', [restoredKey, recording]);
+  await matches(coach, match, 'publish');
+  const env = { APP_ENV: 'local', SUPABASE_URL: 'https://fixture.supabase.co', SUPABASE_PUBLISHABLE_KEY: 'fixture-publishable',
+    SUPABASE_SERVER_SECRET_KEY: 'fixture-server-key', R2_ACCOUNT_ID: 'a'.repeat(32), R2_BUCKET_NAME: 'fixture-bucket',
+    R2_ACCESS_KEY_ID: 'fixture-access', R2_SECRET_ACCESS_KEY: 'fixture-secret' } as const;
+  vi.stubGlobal('fetch', async (url: URL, init: RequestInit) => {
+    if (url.pathname === '/auth/v1/user') {
+      const token = new Headers(init.headers).get('Authorization')!.split('.')[1]!;
+      return Response.json({ id: JSON.parse(Buffer.from(token, 'base64url').toString()).sub });
+    }
+    const args = JSON.parse(String(init.body));
+    try {
+      if (url.pathname.endsWith('/app_match_role')) return Response.json(await sql('select app_match_role($1,$2,$3,$4) as value',
+        args.p_actor, args.p_team, args.p_category, args.p_write));
+      expect(url.pathname).toBe('/rest/v1/rpc/app_matches');
+      return Response.json(await matches(args.p_actor, args.p_match, args.p_action, args.p_data, args.p_category, args.p_team));
+    } catch (cause) {
+      const failure = cause as { code?: string; message: string };
+      if (!failure.code?.startsWith('PT')) throw cause;
+      return Response.json({ message: failure.message }, { status: Number(failure.code.slice(2)) });
+    }
+  });
+  const share = (actor = coach, group = category, target = recording, action = 'share') => {
+    const claim = { sub: actor, iss: `${env.SUPABASE_URL}/auth/v1`, aud: 'authenticated', exp: Date.now() / 1000 + 600 };
+    return app.request(`/api/v1/teams/${team}/categories/${group}/matches/${match}/recordings/${target}/${action}`, {
+      method: 'POST', headers: { Authorization: `Bearer a.${Buffer.from(JSON.stringify(claim)).toString('base64url')}.b` },
+    }, env);
+  };
+  try {
+    for (const actor of [coach, admin]) {
+      const response = await share(actor);
+      expect(response.status).toBe(200);
+      expect(response.headers.get('Cache-Control')).toContain('no-store');
+      const grant = await response.json() as { url: string; expiresIn: number; expiresAt: string };
+      const signed = new URL(grant.url);
+      expect(signed.pathname).toBe(`/fixture-bucket/${restoredKey}`);
+      expect(signed.searchParams.get('X-Amz-Expires')).toBe('604800');
+      expect(grant.expiresIn).toBe(604800);
+      expect(Date.parse(grant.expiresAt) - Date.now()).toBeGreaterThan(604798000);
+    }
+    const playback = await share(first, category, recording, 'playback');
+    expect(await playback.json()).toMatchObject({ expiresIn: 1800 });
+    expect((await share(first)).status).toBe(403);
+    expect((await share(coach, otherCategory)).status).toBe(403);
+    expect((await share(coach, category, id(993))).status).toBe(404);
+    await db.query('update public.recordings set deleting = true where id = $1', [recording]);
+    expect((await share()).status).toBe(404);
+    await db.query('update public.recordings set deleting = false where id = $1', [recording]);
+    await db.query("update public.matches set published_at = now() - interval '8 days', expires_at = now() - interval '1 day' where id = $1", [match]);
+    expect((await share()).status).toBe(404);
+    await db.query("update public.matches set status = 'archived', expires_at = null, published_at = null where id = $1", [match]);
+    expect((await share()).status).toBe(404);
+  } finally {
+    vi.unstubAllGlobals();
+    await db.query('delete from upload_sessions where asset_id in (select id from recording_assets where recording_id = $1)', [recording]);
+    await db.query('delete from recording_assets where recording_id = $1', [recording]);
+    await db.query('delete from recordings where id = $1', [recording]);
+    await db.query('delete from matches where id = $1', [match]);
+  }
+});
+
 it('accounts for both upload paths, preserves recording identities and hides incomplete matches', async () => {
   const [match, another] = await Promise.all([makeMatch(), makeMatch()]);
   const rec = id(21);

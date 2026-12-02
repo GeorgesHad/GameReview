@@ -189,7 +189,7 @@ function Workspace() {
         </section>
         : category && team && (currentPage === overview || matchId)
           ? <MatchWorkspace key={`${team.id}:${category.id}:${team.role}`} team={team.id} category={category.id}
-            staff={coach} matchId={matchId} userId={account.userId} restored={restored} notice={query.get('notice') === 'match-unavailable'} />
+            categoryName={category.name} staff={coach} matchId={matchId} userId={account.userId} restored={restored} notice={query.get('notice') === 'match-unavailable'} />
         : <section className="lab-panel space-y-3">
           <h2 className="text-xl font-semibold">{team?.categories.length && !category ? 'Choose a category' : admin && !category ? 'No categories yet' : team && !category ? 'No assigned category' : !team ? 'No active team' : 'Page unavailable'}</h2>
           {team?.categories.length && !category ? <ul className="flex flex-wrap gap-2">

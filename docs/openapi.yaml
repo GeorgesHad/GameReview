@@ -740,6 +740,30 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/MatchSignedUrl' }
         default: { $ref: '#/components/responses/AccountError' }
+  /api/v1/teams/{teamId}/categories/{categoryId}/matches/{matchId}/recordings/{recordingId}/share:
+    parameters:
+      - { $ref: '#/components/parameters/TeamId' }
+      - { $ref: '#/components/parameters/CategoryId' }
+      - { $ref: '#/components/parameters/MatchId' }
+      - { $ref: '#/components/parameters/MatchRecordingId' }
+    post:
+      operationId: shareMatchRecording
+      summary: Issue a seven-day direct download URL for the current ready recording object.
+      description: Requires a coach or admin authorized for the match category. Anyone holding the URL can retrieve the original while the object exists and the signature is valid. Sharing does not change retention.
+      security: [{ AppBearer: [] }]
+      responses:
+        '200':
+          description: Private bearer link. Treat the URL as sensitive.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [url, expiresIn, expiresAt]
+                properties:
+                  url: { type: string, format: uri }
+                  expiresIn: { type: integer, enum: [604800] }
+                  expiresAt: { type: string, format: date-time }
+        default: { $ref: '#/components/responses/AccountError' }
   /api/v1/teams/{teamId}/categories/{categoryId}/matches/{matchId}/notes:
     parameters:
       - { $ref: '#/components/parameters/TeamId' }
