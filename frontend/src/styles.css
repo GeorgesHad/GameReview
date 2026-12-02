@@ -54,7 +54,7 @@
   .video-stage p { @apply relative p-4 text-center text-sm text-[#b9c7bc]; }
   .shared-player { @apply scroll-mt-16 gap-2 rounded-xl bg-transparent; }
   .shared-player .video-stage { min-height: min(10rem, 55dvh); }
-  .player-picture { @apply relative isolate; }
+  .player-picture { @apply relative isolate overflow-x-clip; }
   .player-frame { @apply relative; container-type: inline-size; }
   .shared-player:is(:fullscreen, .video-expanded) :is(.player-picture, .player-frame) { @apply absolute inset-0; }
   .player-controls {
@@ -76,10 +76,12 @@
   .player-rate { @apply h-9 max-w-[4.5rem] rounded-md bg-black/65 text-xs text-white focus-visible:outline-2 focus-visible:outline-[#c3f27d]; }
   .player-seek { @apply block h-6 w-full cursor-pointer accent-[#c3f27d] focus-visible:outline-2 focus-visible:outline-[#c3f27d]; }
   .player-marker { @apply pointer-events-none absolute top-5 size-1 rounded-full bg-[#f5cb83]; }
-  .player-elapsed { @apply shrink-0 text-[.65rem] tabular-nums sm:text-xs; }
-  @container (max-width: 17rem) {
+  .player-elapsed { @apply min-w-0 text-[.65rem] tabular-nums sm:text-xs; }
+  @container (max-width: 18rem) {
+    .player-controls { @apply px-1; }
     .player-control-row { @apply gap-0; }
     .player-control-row .player-icon { @apply w-8; }
+    .player-elapsed { @apply text-[.625rem]; }
     .player-rate { @apply max-w-12; }
   }
   .player-message { @apply text-xs; }
