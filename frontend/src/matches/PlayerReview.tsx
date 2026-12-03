@@ -5,7 +5,7 @@ import { FilterDisclosure } from '../application/FilterDisclosure';
 import { VideoPlayer } from '../playback/VideoPlayer';
 
 export function PlayerReview({ path, match }: { path: string; match: MatchDetail }) {
-  const [mode, setMode] = useState<'full' | 'highlights'>('highlights');
+  const [requestedMode, setMode] = useState<'full' | 'highlights'>();
   const [notes, setNotes] = useState<Note[]>();
   const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
@@ -22,6 +22,7 @@ export function PlayerReview({ path, match }: { path: string; match: MatchDetail
     return (notes ?? []).filter((note) => order.has(note.recording)).sort((a, b) =>
       order.get(a.recording)! - order.get(b.recording)! || a.startMs - b.startMs || a.id.localeCompare(b.id));
   }, [recordings, notes]);
+  const mode = requestedMode ?? (notes && ordered.length === 0 ? 'full' : 'highlights');
   const visibleNotes = ordered.filter((note) => filter === 'all' || (filter === 'viewed' ? note.viewedAt : !note.viewedAt));
 
   useEffect(() => {
@@ -99,7 +100,7 @@ export function PlayerReview({ path, match }: { path: string; match: MatchDetail
   return <div className="space-y-4">
     <nav className="flex flex-wrap gap-2" aria-label="Match playback mode">
       <button className="lab-button" aria-pressed={mode === 'full'} disabled={!recordings.length} onClick={() => setMode('full')}>Watch match</button>
-      <button className="lab-button" aria-pressed={mode === 'highlights'} onClick={() => setMode('highlights')}>Watch my highlights</button>
+      <button className="lab-button" aria-pressed={mode === 'highlights'} disabled={!ordered.length} onClick={() => setMode('highlights')}>Watch my highlights</button>
     </nav>
     {ordered.length > 0 && <FilterDisclosure active={Number(filter !== 'all')} label="Note filters"><label className="lab-label w-fit">Viewing status<select className="lab-input" value={filter}
       onChange={(event) => setFilter(event.target.value)}><option value="all">All notes</option><option value="unviewed">Unviewed</option>
@@ -123,6 +124,7 @@ export function PlayerReview({ path, match }: { path: string; match: MatchDetail
     </div> : !notes && <p role="status">Loading your notes…</p>}
     {recordings.length > 0 && (mode === 'full' || notes) && <VideoPlayer key={mode} path={path} recordings={recordings}
       notes={ordered} visibleNotes={visibleNotes} noteFilter={filter} onNoteOpened={openNote} clipAction={clipAction}
-      mode={mode} initialRecording={mode === 'full' ? recordings[0]?.id : undefined} />}
+      mode={mode} initialHighlight={mode === 'highlights' ? ordered[0] : undefined}
+      autoPlayRecording={requestedMode === 'full'} initialRecording={mode === 'full' ? recordings[0]?.id : undefined} />}
   </div>;
 }

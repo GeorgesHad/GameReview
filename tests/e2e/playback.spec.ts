@@ -66,24 +66,28 @@ test('downloads a standalone note clip directly over bounded ranges and tracks o
   const media = await rangeServer(largeFile ?? 'tests/fixtures/note-clip-avc-aac.mp4', false);
   try {
     const bounds = largeFile ? { startMs: 170500, endMs: 175260 } : { startMs: 4700, endMs: 5600 };
-    await setup(page, media.origin, largeFile ? 240_000 : 6000, !!largeFile, 'player', bounds);
     const viewed: string[] = [];
-    await page.route(`**${base}/${match}/notes/*/viewed`, (route) => {
-      viewed.push(new URL(route.request().url()).pathname.split('/').at(-2)!);
-      return route.fulfill({ json: { viewedAt: '2026-11-30T12:00:00Z' } });
+    page.on('request', (request) => {
+      if (new URL(request.url()).pathname.endsWith('/viewed')) viewed.push(new URL(request.url()).pathname.split('/').at(-2)!);
     });
+    await setup(page, media.origin, largeFile ? 240_000 : 6000, !!largeFile, 'player', bounds);
+    await expect(page.getByLabel('Video position')).toBeEnabled();
+    const firstViewed = largeFile ? 'note-1' : 'note-2';
+    expect(viewed).toEqual([firstViewed]);
+    await expect.poll(() => media.active(`/${first}.mp4`)).toBe(0);
+    const recordingBytes = media.transferred();
     await page.route(`**${base}/${match}/notes/*/clip`, (route) => route.fulfill({ json: {
       url: `${media.origin}/${first}.mp4`, asset: first, expiresIn: 1800, size: media.size,
       ...bounds,
     } }));
-    expect(viewed).toEqual([]);
+    expect(viewed).toEqual([firstViewed]);
     const note = page.locator('.review-note').filter({ hasText: 'Watch the space' });
     await page.getByRole('button', { name: 'Download clip for Watch the space' }).click();
     await expect(page.getByText(/Clip ready.*Starts .* seconds early/)).toBeVisible();
-    expect(viewed).toEqual([]);
+    expect(viewed).toEqual([firstViewed]);
     expect(media.requests.every((request) => request.ranged)).toBe(true);
     if (largeFile) {
-      expect(media.transferred()).toBeLessThan(media.size / 10);
+      expect(media.transferred() - recordingBytes).toBeLessThan(media.size / 10);
       expect(media.requests.some((request) => request.start > media.size / 2)).toBe(true);
       console.info(`Clip extraction ranged ${media.transferred()} of ${media.size} bytes in ${media.requests.length} requests`);
     }
@@ -104,22 +108,22 @@ test('downloads a standalone note clip directly over bounded ranges and tracks o
     await expect(page.getByLabel('Viewing status')).toBeHidden();
     await page.locator('summary').filter({ hasText: 'Note filters' }).click();
     await page.getByLabel('Viewing status').selectOption('unviewed');
-    await note.click();
-    await expect(page.getByRole('heading', { name: 'My notes (2)' })).toBeVisible();
-    expect(viewed).toEqual(['note-1']);
+    const unviewed = page.locator('.review-note').filter({ hasText: largeFile ? 'Late run' : 'Watch the space' });
+    await unviewed.click();
+    await expect(page.getByRole('heading', { name: 'My notes (1)' })).toBeVisible();
     const nav = page.getByRole('group', { name: 'Note navigation' });
-    await expect(nav.getByText(largeFile ? 'Note 1 of 3' : 'Note 2 of 3')).toBeVisible();
-    await nav.getByRole('button', { name: largeFile ? 'Next note' : 'Previous note' }).click();
-    await expect(page.getByRole('complementary', { name: 'Active note' })).toContainText('Late run');
-    await expect(nav.getByText(largeFile ? 'Note 2 of 3' : 'Note 1 of 3')).toBeVisible();
-    await expect.poll(() => viewed).toEqual(['note-1', 'note-2']);
+    await expect(nav.getByText('Note 1 of 2')).toBeVisible();
+    await nav.getByRole('button', { name: 'Next note' }).click();
+    await expect(page.getByRole('complementary', { name: 'Active note' })).toContainText('Press together');
+    await expect(nav.getByText('Note 2 of 2')).toBeVisible();
+    await expect.poll(() => viewed).toEqual([firstViewed, largeFile ? 'note-2' : 'note-1', 'note-3']);
     await page.getByLabel('Viewing status').selectOption('viewed');
-    await expect(page.getByRole('heading', { name: 'My notes (2)' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'My notes (3)' })).toBeVisible();
     await expect(note.getByText('Viewed · Coach Taylor', { exact: true })).toBeVisible();
   } finally { await media.close(); }
 });
 
-async function setup(page: Page, origin: string, durationMs = 6000, large = false, role: 'player' | 'coach' = 'player', noteBounds?: { startMs: number; endMs: number }) {
+async function setup(page: Page, origin: string, durationMs = 6000, large = false, role: 'player' | 'coach' = 'player', noteBounds?: { startMs: number; endMs: number }, emptyNotes = false) {
   const jwtHeader = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
   const access = `${jwtHeader}.${Buffer.from(JSON.stringify({ sub: user.id, exp: Date.now() / 1000 + 1800 })).toString('base64url')}.fixture`;
   const signed: string[] = [];
@@ -153,6 +157,7 @@ async function setup(page: Page, origin: string, durationMs = 6000, large = fals
     if (url.pathname === `${root}/${secondCategory}/matches`) return route.fulfill({ json: { items: [], next: null } });
     if (url.pathname === `${base}/${match}`) return route.fulfill({ json: { ...summary, recordings } });
     if (url.pathname === `${base}/${match}/notes`) {
+      if (emptyNotes) return route.fulfill({ json: { items: [], next: null } });
       return route.fulfill({ json: url.searchParams.has('after') ? { items: notes.slice(1), next: null } : { items: notes.slice(0, 1), next: 'note-3' } });
     }
     if (url.pathname.endsWith('/viewed')) return route.fulfill({ json: { viewedAt: '2026-11-30T12:00:00Z' } });
@@ -178,9 +183,22 @@ async function setup(page: Page, origin: string, durationMs = 6000, large = fals
   await expect(page.locator('video, img')).toHaveCount(0);
   expect(signed).toEqual([]);
   await card.click();
-  await expect(page.getByRole('heading', { name: role === 'coach' ? 'Recordings' : 'My notes (3)' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: role === 'coach' ? 'Recordings' : emptyNotes ? 'My notes (0)' : 'My notes (3)' })).toBeVisible();
   return signed;
 }
+
+test('opens the full recording when the match has no available notes', async ({ page }) => {
+  const media = await rangeServer('tests/fixtures/video-poc.mp4', false);
+  try {
+    const signed = await setup(page, media.origin, 6000, false, 'player', undefined, true);
+    await expect(page.getByRole('button', { name: 'Watch match' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('button', { name: 'Watch my highlights' })).toBeDisabled();
+    await expect(page.getByLabel('Video position')).toBeEnabled();
+    await expect(page.getByLabel('Video position')).toHaveAttribute('max', '6');
+    await expect(page.getByRole('group', { name: 'Note navigation' })).toHaveCount(0);
+    expect(signed).toEqual([first]);
+  } finally { await media.close(); }
+});
 
 test('generates a share link only on explicit staff request', async ({ page }) => {
   const media = await rangeServer('tests/fixtures/video-poc.mp4', false);
@@ -240,21 +258,38 @@ test('toggles playback at the center and skips at either edge with double taps',
       media.currentTime = 3;
     });
     await double(box.x + box.width * 0.15);
-    await expect(page.locator('.player-feedback')).toHaveText('−10 s');
+    await expect(page.locator('.player-feedback')).toHaveText('−3s');
     await expect(video).toHaveJSProperty('paused', true);
     await expect.poll(() => video.evaluate((node) => (node as HTMLVideoElement).currentTime)).toBeCloseTo(0);
     await double(box.x + box.width * 0.85);
-    await expect(page.locator('.player-feedback')).toHaveText('+10 s');
+    await expect(page.locator('.player-feedback')).toHaveText('+3s');
     await expect(video).toHaveJSProperty('paused', true);
-    await expect.poll(() => video.evaluate((node) => (node as HTMLVideoElement).currentTime)).toBeCloseTo(6);
+    await expect.poll(() => video.evaluate((node) => (node as HTMLVideoElement).currentTime)).toBeCloseTo(3);
     await double(box.x + box.width * 0.15);
     await expect.poll(() => video.evaluate((node) => (node as HTMLVideoElement).currentTime)).toBeCloseTo(0);
-    await tap(center);
+    const player = page.getByRole('region', { name: 'Video player' });
+    await player.getByRole('button', { name: 'Skip forward 3 seconds' }).click();
+    await expect.poll(() => video.evaluate((node) => (node as HTMLVideoElement).currentTime)).toBeCloseTo(3);
+    await player.focus();
+    await page.keyboard.press('ArrowLeft');
+    await expect.poll(() => video.evaluate((node) => (node as HTMLVideoElement).currentTime)).toBeCloseTo(0);
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('ArrowRight');
+    await expect.poll(() => video.evaluate((node) => (node as HTMLVideoElement).currentTime)).toBeCloseTo(6);
+    await page.keyboard.press('ArrowLeft');
+    await page.keyboard.press('ArrowLeft');
+    await expect.poll(() => video.evaluate((node) => (node as HTMLVideoElement).currentTime)).toBeCloseTo(0);
+    const speed = player.getByLabel('Speed');
+    await speed.focus();
+    await page.keyboard.press('ArrowRight');
+    await expect.poll(() => video.evaluate((node) => (node as HTMLVideoElement).currentTime)).toBeCloseTo(0);
+    await player.focus();
+    await page.keyboard.press('Space');
     await expect(video).toHaveJSProperty('paused', false);
     await double(box.x + box.width * 0.15);
     await expect(video).toHaveJSProperty('paused', false);
     await expect(page.locator('.player-feedback.back')).toHaveCount(0);
-    expect(signed).toEqual([first]);
+    expect(signed).toEqual([first, first]);
   } finally { await media.close(); }
 });
 
@@ -344,18 +379,7 @@ for (const role of ['player', 'coach'] as const) {
     const media = await rangeServer('tests/fixtures/video-poc.mp4', false);
     const grant = Promise.withResolvers<void>();
     try {
-      if (role === 'player') {
-        await page.addInitScript(() => {
-          const play = HTMLMediaElement.prototype.play;
-          let first = true;
-          HTMLMediaElement.prototype.play = function () {
-            if (!first) return play.call(this);
-            first = false;
-            return Promise.reject(new DOMException('Autoplay requires interaction.', 'NotAllowedError'));
-          };
-        });
-      }
-      await setup(page, media.origin, 6000, false, role, { startMs: 4700, endMs: 5600 });
+      await setup(page, media.origin, 6000, false, role, { startMs: 1200, endMs: 2100 });
       await page.route(`**${base}/${match}/recordings/${first}/playback`, async (route) => {
         await grant.promise;
         await route.fulfill({ json: { url: `${media.origin}/${first}.mp4`, expiresIn: 1800 } });
@@ -363,27 +387,33 @@ for (const role of ['player', 'coach'] as const) {
       if (role === 'coach') {
         await page.getByRole('button', { name: 'More notes' }).click();
         await page.locator('.note-card').filter({ hasText: 'Watch the space' }).getByRole('button', { name: 'Preview note' }).click();
-      } else {
-        await page.locator('.review-note').filter({ hasText: 'Watch the space' }).click();
       }
       const timeline = page.getByLabel('Video position');
-      await expect(timeline).toBeDisabled();
-      await expect(timeline).toHaveAttribute('min', '4.7');
-      await expect(timeline).toHaveAttribute('max', '5.6');
-      await expect(timeline).toHaveValue('4.7');
+      if (role === 'coach') await expect(timeline).toBeDisabled();
+      await expect(timeline).toHaveAttribute('min', role === 'player' ? '0' : '1.2');
+      await expect(timeline).toHaveAttribute('max', role === 'player' ? '0.9' : '2.1');
+      await expect(timeline).toHaveValue(role === 'player' ? '0' : '1.2');
       await expect(timeline).toHaveAttribute('aria-valuetext', '00:00:00 of 00:00:00.900');
       grant.resolve();
       await expect(timeline).toBeEnabled();
-      await expect(timeline).toHaveValue('4.7');
+      await expect(timeline).toHaveValue(role === 'player' ? '0' : '1.2');
       const video = page.getByLabel('Match video', { exact: true });
-      await expect.poll(() => video.evaluate((node: HTMLVideoElement) => node.currentTime)).toBeCloseTo(4.7);
+      await expect.poll(() => video.evaluate((node: HTMLVideoElement) => node.currentTime)).toBeCloseTo(1.2);
+      if (role === 'player') {
+        const player = page.getByRole('region', { name: 'Video player' });
+        await player.getByRole('button', { name: 'Skip forward 3 seconds' }).click();
+        await expect(timeline).toHaveValue('0.9');
+        await expect(player.getByText('Note 1 of 3')).toBeVisible();
+        await player.getByRole('button', { name: 'Skip back 3 seconds' }).click();
+        await expect(timeline).toHaveValue('0');
+      }
       await timeline.press('End');
-      await expect(timeline).toHaveValue('5.6');
-      await expect.poll(() => video.evaluate((node: HTMLVideoElement) => node.currentTime)).toBeCloseTo(5.6);
+      await expect(timeline).toHaveValue(role === 'player' ? '0.9' : '2.1');
+      await expect.poll(() => video.evaluate((node: HTMLVideoElement) => node.currentTime)).toBeCloseTo(2.1);
       await timeline.press('Home');
-      await expect(timeline).toHaveValue('4.7');
+      await expect(timeline).toHaveValue(role === 'player' ? '0' : '1.2');
       await page.getByRole('button', { name: 'Play', exact: true }).click();
-      await expect(timeline).toHaveValue('5.6');
+      await expect(timeline).toHaveValue(role === 'player' ? '0.9' : '2.1');
       await expect(timeline).toHaveAttribute('aria-valuetext', '00:00:00.900 of 00:00:00.900');
       await expect(video).toHaveJSProperty('paused', true);
     } finally {
@@ -398,9 +428,12 @@ test('navigates bounded notes in the overlay and keeps full-recording playback a
   try {
     const signed = await setup(page, media.origin);
     const video = page.locator('video');
-    await expect(video).not.toHaveAttribute('src');
-    expect(signed).toEqual([]);
-    expect(media.requests).toEqual([]);
+    await expect(page.getByLabel('Video position')).toBeEnabled();
+    await expect(video).toHaveJSProperty('paused', true);
+    await expect(page.getByRole('complementary', { name: 'Active note' })).toContainText('Watch the space');
+    await expect(page.getByRole('group', { name: 'Note navigation' })).toContainText('Note 1 of 3');
+    await expect(page.getByRole('button', { name: 'Previous note' })).toBeDisabled();
+    expect(signed).toEqual([first]);
     const note = (text: string) => page.locator('.review-note').filter({ hasText: text });
     await expect(page.getByRole('listitem').first()).toContainText('Watch the space');
     await expect(note('Press together')).toContainText('All players');
@@ -431,7 +464,7 @@ test('navigates bounded notes in the overlay and keeps full-recording playback a
       await viewport.scrollIntoViewIfNeeded();
       const box = (await viewport.boundingBox())!;
       const cdp = await page.context().newCDPSession(page);
-      const y = box.y + box.height / 2;
+      const y = box.y + box.height * 0.27;
       const x = box.x + box.width / 2;
       const points = (span: number) => [{ x: x - span, y, id: 1 }, { x: x + span, y, id: 2 }];
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: points(24) });
@@ -439,11 +472,11 @@ test('navigates bounded notes in the overlay and keeps full-recording playback a
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
       await expect(video).not.toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 0)');
     } else {
-      await viewport.hover();
+      await viewport.hover({ position: { x: 30, y: 65 } });
       await page.mouse.wheel(0, -1200);
       await expect(page.getByRole('button', { name: 'Reset zoom' })).toHaveText('4×');
       const box = (await viewport.boundingBox())!;
-      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height * 0.27);
       await page.mouse.down();
       await page.mouse.move(box.x + box.width * 0.75, box.y + box.height * 0.65);
       await page.mouse.up();
@@ -478,7 +511,8 @@ test('navigates bounded notes in the overlay and keeps full-recording playback a
     await video.evaluate((item) => { const media = item as HTMLVideoElement; media.currentTime = media.duration - 0.05; });
     await expect(video).toHaveAttribute('src', new RegExp(second));
     await page.getByRole('button', { name: 'Watch my highlights' }).click();
-    await expect(video).not.toHaveAttribute('src');
+    await expect(video).toHaveAttribute('src', new RegExp(first));
+    await expect(video).toHaveJSProperty('paused', true);
     await page.getByLabel('Active category').selectOption(secondCategory);
     await expect(page.getByText('No published matches in this category.')).toBeVisible();
   } finally { await media.close(); }
@@ -539,8 +573,6 @@ test('uses real HTTP ranges when jumping to separate highlights', async ({ page 
       await expect.poll(() => video.evaluate((item) => (item as HTMLVideoElement).currentTime)).toBeGreaterThanOrEqual(start - 0.05);
       await expect.poll(() => video.evaluate((item, boundary) => (item as HTMLVideoElement).paused && Math.abs((item as HTMLVideoElement).currentTime - boundary) < 0.15, end)).toBe(true);
     }
-    await page.getByRole('button', { name: 'Watch match' }).click();
-    await page.getByRole('button', { name: 'Watch my highlights' }).click();
     await expect.poll(() => media.active(`/${first}.mp4`)).toBe(0);
     expect(media.requests.some((request) => request.ranged)).toBe(true);
     if (large) {
@@ -574,18 +606,18 @@ test('overlays the clock and auto-hides controls without replacing or pausing th
     const clock = page.getByLabel('Current playback time');
     await expect(exit).toBeVisible();
     await expect(page.locator('.player-controls')).toHaveCSS('opacity', '0');
+    await expect(page.locator('.player-center-controls')).toHaveCSS('opacity', '0');
     await expect(clock).not.toHaveText('00:00:00');
     await expect.poll(() => video.evaluate((item) => (item as HTMLVideoElement).paused)).toBe(false);
     const stage = page.getByLabel('Video viewport');
-    if (isMobile) await stage.tap();
-    else await stage.click();
+    await page.getByRole('region', { name: 'Video player' }).press('Space');
     await expect(page.locator('.player-controls')).toHaveCSS('opacity', '1');
     await expect.poll(() => video.evaluate((item) => (item as HTMLVideoElement).paused)).toBe(true);
     const before = await video.evaluate((item) => (item as HTMLVideoElement).currentTime);
     await expect(clock).toBeInViewport();
     if (isMobile) {
       const box = (await stage.boundingBox())!;
-      const center = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      const center = { x: box.x + box.width / 2, y: box.y + box.height * 0.30 };
       const cdp = await page.context().newCDPSession(page);
       const pinch = (span: number) => [{ ...center, id: 1, x: center.x - span }, { ...center, id: 2, x: center.x + span }];
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: pinch(25) });
@@ -602,6 +634,6 @@ test('overlays the clock and auto-hides controls without replacing or pausing th
     await exit.click();
     await expect(video).toHaveAttribute('data-original-player', 'true');
     expect(await video.evaluate((item) => (item as HTMLVideoElement).currentTime)).toBeCloseTo(before, 2);
-    expect(signed).toEqual([first]);
+    expect(signed).toEqual([first, first]);
   } finally { await media.close(); }
 });

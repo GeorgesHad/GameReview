@@ -10,7 +10,7 @@ import type { Clip } from './session';
 import { VideoViewport } from './VideoViewport';
 
 const speeds = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
-const skipSeconds = 10;
+const skipSeconds = 3;
 const stamp = (seconds: number) => timestamp(Math.floor(Math.max(0, seconds)) * 1000);
 const clipStamp = (seconds: number) => timestamp(Math.round(Math.max(0, seconds) * 1000));
 const compactClock = (time: string) => time.replace(/^00:/, '').replace(/\.(\d)\d*$/, '.$1');
@@ -18,16 +18,16 @@ const noteClip = (note: Note): Clip => ({ recording: note.recording, start: note
 type Choice = { clip: Clip; noteId?: string };
 type Feedback = { icon: 'play' | 'pause' | 'back' | 'forward'; text?: string };
 
-export function VideoPlayer({ path, recordings, notes, mode, initialRecording, previewNote, visibleNotes, noteFilter, onNoteOpened, clipAction, close }: {
+export function VideoPlayer({ path, recordings, notes, mode, initialRecording, previewNote, initialHighlight, autoPlayRecording = true, visibleNotes, noteFilter, onNoteOpened, clipAction, close }: {
   path: string; recordings: MatchRecording[]; notes?: Note[]; mode: 'full' | 'highlights' | 'preview';
-  initialRecording?: string | undefined; previewNote?: Note; visibleNotes?: Note[]; noteFilter?: string;
+  initialRecording?: string | undefined; previewNote?: Note; initialHighlight?: Note | undefined; autoPlayRecording?: boolean; visibleNotes?: Note[]; noteFilter?: string;
   onNoteOpened?: (note: Note) => void; clipAction?: (note: Note) => ReactNode; close?: () => void;
 }) {
   const video = useRef<HTMLVideoElement>(null);
   const container = useRef<HTMLElement>(null);
   const session = useRef<PlaybackSession | null>(null);
   const current = useRef<Choice | undefined>(undefined);
-  const [selection, setChoice] = useState<Choice | undefined>(() => initialRecording
+  const [selection, setChoice] = useState<Choice | undefined>(() => initialHighlight ? { clip: noteClip(initialHighlight), noteId: initialHighlight.id } : initialRecording
     ? { clip: { recording: initialRecording, start: 0 } } : undefined);
   const previewClip = useMemo(() => previewNote ? noteClip(previewNote) : undefined, [previewNote]);
   const choice: Choice | undefined = previewClip ? { clip: previewClip } : selection;
@@ -38,12 +38,11 @@ export function VideoPlayer({ path, recordings, notes, mode, initialRecording, p
   const [expanded, setExpanded] = useState(false);
   const [idle, setIdle] = useState(false);
   const [feedback, setFeedback] = useState<Feedback>();
-  const [noteOpen, setNoteOpen] = useState(false);
+  const [noteOpen, setNoteOpen] = useState(!!initialHighlight);
   const [navigation, setNavigation] = useState<{ filter: string | undefined; ids: string[] }>();
   const hideTimer = useRef<number | undefined>(undefined);
   const feedbackTimer = useRef<number | undefined>(undefined);
   const pressed = useRef(false);
-  const exit = useRef<HTMLButtonElement>(null);
   const enter = useRef<HTMLButtonElement>(null);
   const immersive = fullscreen || expanded;
   const hidden = idle && player.playing && !player.pending && !player.error;
@@ -73,18 +72,24 @@ export function VideoPlayer({ path, recordings, notes, mode, initialRecording, p
     if (next) choose({ clip: { recording: next.id, start: 0 } });
   });
 
+  const initialSelection = useEffectEvent(() => {
+    if (initialHighlight) onNoteOpened?.(initialHighlight);
+    return initialHighlight ? { clip: noteClip(initialHighlight), noteId: initialHighlight.id } : initialRecording
+      ? { clip: { recording: initialRecording, start: 0 } } : undefined;
+  });
+
   useEffect(() => {
     const playback = new PlaybackSession(video.current!, (recording, signal) =>
       applicationApi<SignedVideoUrl>(`${path}/recordings/${encodeURIComponent(recording)}/playback`, { method: 'POST', signal }),
     setPlayer, () => finished());
     session.current = playback;
-    if (initialRecording) {
-      const start = { clip: { recording: initialRecording, start: 0 } };
+    const start = initialSelection();
+    if (start) {
       current.current = start;
-      playback.open(start.clip, mode !== 'preview');
+      playback.open(start.clip, autoPlayRecording && mode === 'full' && !start.noteId);
     }
     return () => { session.current = null; playback.close(); };
-  }, [path, mode, initialRecording]);
+  }, [path, mode, initialRecording, autoPlayRecording]);
 
   useEffect(() => {
     if (previewClip) session.current?.open(previewClip, false);
@@ -110,7 +115,7 @@ export function VideoPlayer({ path, recordings, notes, mode, initialRecording, p
 
   useEffect(() => {
     if (!immersive) return;
-    exit.current?.focus({ preventScroll: true });
+    container.current?.focus({ preventScroll: true });
     const returnFocus = enter.current;
     const siblings: HTMLElement[] = [];
     let node: HTMLElement | null = container.current;
@@ -132,7 +137,7 @@ export function VideoPlayer({ path, recordings, notes, mode, initialRecording, p
   const scheduleHide = useCallback(() => {
     window.clearTimeout(hideTimer.current);
     hideTimer.current = window.setTimeout(() => {
-      if (!pressed.current && !container.current?.querySelector('.player-controls :focus-visible, .player-note-actions :focus-visible')) setIdle(true);
+      if (!pressed.current && !container.current?.querySelector('.player-controls :focus-visible, .player-center-controls :focus-visible, .player-note-actions :focus-visible')) setIdle(true);
     }, 2800);
   }, []);
 
@@ -182,8 +187,9 @@ export function VideoPlayer({ path, recordings, notes, mode, initialRecording, p
 
   function skip(direction: -1 | 1) {
     if (!ready || player.pending || !video.current) return;
+    wake();
     session.current?.seek(video.current.currentTime + skipSeconds * direction);
-    flash({ icon: direction === -1 ? 'back' : 'forward', text: direction === -1 ? '−10 s' : '+10 s' });
+    flash({ icon: direction === -1 ? 'back' : 'forward', text: `${direction === -1 ? '−' : '+'}${skipSeconds}s` });
   }
 
   async function expand() {
@@ -203,6 +209,7 @@ export function VideoPlayer({ path, recordings, notes, mode, initialRecording, p
     onNoteOpened?.(note);
     choose({ clip: noteClip(note), noteId: note.id });
     wake();
+    container.current?.focus({ preventScroll: true });
     requestAnimationFrame(() => {
       const player = container.current;
       if (!player || document.fullscreenElement === player || player.classList.contains('video-expanded')) return;
@@ -222,17 +229,33 @@ export function VideoPlayer({ path, recordings, notes, mode, initialRecording, p
     [mode, bounded, notes, active?.id]);
   const time = Math.max(start, Math.min(end, player.time));
   const clock = bounded ? clipStamp : stamp;
+  const relativeTimeline = !!noteId;
+  const timelineOrigin = relativeTimeline ? start : 0;
+  const timelineValue = (position: number) => relativeTimeline ? Math.round((position - start) * 1000) / 1000 : position;
   const elapsed = clock(time - start);
   const total = clock(end - start);
+  const displayClock = (value: string) => relativeTimeline ? compactClock(value).replace(/^0(?=d:)/, '') : compactClock(value);
   const playing = player.playing || (player.pending && player.wantsPlayback);
-  const showPlay = !!active && !player.pending && !player.error && !playing;
-  const shownFeedback = feedback ?? (showPlay ? { icon: 'play' as const } : undefined);
-
   return <>
-    <section ref={container} className={`video-player shared-player ${expanded ? 'video-expanded' : ''}`} aria-label="Video player">
+    <section ref={container} className={`video-player shared-player ${expanded ? 'video-expanded' : ''}`} aria-label="Video player" tabIndex={0} onFocus={wake}
+      onPointerDown={(event) => {
+        if (event.target instanceof Element && event.target.closest('.video-stage')) event.currentTarget.focus({ preventScroll: true });
+      }}
+      onKeyDown={(event) => {
+        const arrow = event.key === 'ArrowLeft' || event.key === 'ArrowRight';
+        const centerControl = arrow && event.target instanceof Element && event.target.closest('.player-center-controls');
+        if (!active || (event.target !== event.currentTarget && !centerControl) || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        if (arrow) {
+          event.preventDefault();
+          skip(event.key === 'ArrowLeft' ? -1 : 1);
+        } else if (event.key === ' ') {
+          event.preventDefault();
+          if (!event.repeat) toggle();
+        }
+      }}>
       {immersive && <div className="video-fullscreen-status shared-fullscreen-status">
-        <span className="video-clock" aria-label="Current playback time">{stamp(player.time)}</span>
-        <button ref={exit} type="button" className="player-icon" aria-label="Exit fullscreen" title="Exit fullscreen" onClick={() => void expand()}>
+        <span className="video-clock" aria-label="Current playback time">{relativeTimeline ? displayClock(elapsed) : stamp(player.time)}</span>
+        <button type="button" className="player-icon" aria-label="Exit fullscreen" title="Exit fullscreen" onClick={() => void expand()}>
           <PlayerIcon name="exit" />
         </button>
       </div>}
@@ -259,16 +282,14 @@ export function VideoPlayer({ path, recordings, notes, mode, initialRecording, p
             {!player.denied && <button className="lab-button" onClick={() => session.current?.retry()}>Retry video</button>}
           </div>}
           {active && <div className="player-timeline relative">
-            <input type="range" aria-label="Video position" aria-valuetext={`${elapsed} of ${total}`} className="player-seek" min={start}
-              max={end} step="any" value={time} disabled={!ready} onChange={(event) => session.current?.seek(event.target.valueAsNumber)} />
+            <input type="range" aria-label="Video position" aria-valuetext={`${elapsed} of ${total}`} className="player-seek" min={start - timelineOrigin}
+              max={timelineValue(end)} step="any" value={timelineValue(time)} disabled={!ready} onChange={(event) => session.current?.seek(event.target.valueAsNumber + timelineOrigin)} />
             {ready && markers?.map((note) => <span key={note.id} aria-hidden="true" className="player-marker"
               style={{ left: `${Math.min(99, (100 * note.startMs) / (1000 * end))}%` }} />)}
           </div>}
           <div className="player-control-row">
             {active && <>
-              <button type="button" className="player-icon" aria-label={playing ? 'Pause' : 'Play'} title={playing ? 'Pause' : 'Play'}
-                disabled={!!player.error} onClick={toggle}><PlayerIcon name={playing ? 'pause' : 'play'} /></button>
-              <span className="player-elapsed">{compactClock(elapsed)} / {compactClock(total)}</span>
+              <span className="player-elapsed">{displayClock(elapsed)} / {displayClock(total)}</span>
               <label className="ml-auto">
                 <span className="sr-only">Speed</span><select className="player-rate" value={speed} onChange={(event) => {
                   const rate = Number(event.target.value);
@@ -285,8 +306,16 @@ export function VideoPlayer({ path, recordings, notes, mode, initialRecording, p
               title="Fullscreen" onClick={() => void expand()}><PlayerIcon name="fullscreen" /></button>
           </div>
         </VideoViewport>
-        {shownFeedback && <div aria-hidden="true" className={`player-feedback ${shownFeedback.icon}`}>
-          <PlayerIcon name={shownFeedback.icon} />{shownFeedback.text && <span>{shownFeedback.text}</span>}
+        {active && <div className="player-center-controls" data-hidden={hidden} onFocus={wake} onPointerMove={wake}>
+          <button type="button" className="player-icon" aria-label={`Skip back ${skipSeconds} seconds`}
+            disabled={!ready} onClick={() => skip(-1)}><PlayerIcon name="back" /><span aria-hidden="true">−{skipSeconds}s</span></button>
+          <button type="button" className="player-icon" aria-label={playing ? 'Pause' : 'Play'}
+            disabled={!!player.error} onClick={toggle}><PlayerIcon name={playing ? 'pause' : 'play'} /></button>
+          <button type="button" className="player-icon" aria-label={`Skip forward ${skipSeconds} seconds`}
+            disabled={!ready} onClick={() => skip(1)}><PlayerIcon name="forward" /><span aria-hidden="true">+{skipSeconds}s</span></button>
+        </div>}
+        {feedback && <div aria-hidden="true" className={`player-feedback ${feedback.icon}`}>
+          <PlayerIcon name={feedback.icon} />{feedback.text && <span>{feedback.text}</span>}
         </div>}
         {activeNote && <div className="player-note-ui" data-hidden={hidden && !noteOpen} onPointerMove={wake}>
           <div className="player-note-actions" role="group" aria-label="Note navigation" onFocus={wake}>
@@ -300,7 +329,7 @@ export function VideoPlayer({ path, recordings, notes, mode, initialRecording, p
             <span className="player-note-counter">Note {noteIndex + 1} of {queue.length}</span>
           </div>
           {noteOpen && <aside className="player-note-text" aria-label="Active note" tabIndex={0}>
-            <div className="text-xs text-emerald-100">{timestamp(activeNote.startMs)} – {timestamp(activeNote.endMs)}
+            <div className="text-xs text-emerald-100">{compactClock(clipStamp((activeNote.endMs - activeNote.startMs) / 1000))} clip
               {activeNote.publisher && ` · ${activeNote.publisher}`}</div>
             <div className="mt-1 whitespace-pre-wrap break-words">{activeNote.text}</div>
           </aside>}
@@ -320,7 +349,7 @@ const ReviewNotes = memo(function ReviewNotes({ notes, recordings, selected, sel
     <h3 className="text-lg font-semibold">My notes ({notes.length})</h3>
     {notes.length ? <ol className="space-y-2">{notes.map((note, index) => <li key={note.id}>
       <button className="review-note" aria-current={selected === note.id ? 'true' : undefined} onClick={() => select(note)}>
-        <span className="block font-semibold">{index + 1}. {titles.get(note.recording)} · {timestamp(note.startMs)} – {timestamp(note.endMs)}</span>
+        <span className="block font-semibold">{index + 1}. {titles.get(note.recording)} · {compactClock(clipStamp((note.endMs - note.startMs) / 1000))} clip</span>
         <span className="block text-sm text-[#b9c7bc]">{note.audience === 'category' ? 'All players' : 'For you'}</span>
         {clipAction && <span className="block text-xs text-[#b9c7bc]">{note.viewedAt ? 'Viewed' : 'Unviewed'}{note.publisher && ` · ${note.publisher}`}</span>}
         <span className="block whitespace-pre-wrap">{note.text}</span>

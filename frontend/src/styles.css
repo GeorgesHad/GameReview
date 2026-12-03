@@ -53,7 +53,7 @@
   .video-stage video { @apply pointer-events-none absolute inset-0 size-full object-contain; }
   .video-stage p { @apply relative p-4 text-center text-sm text-[#b9c7bc]; }
   .shared-player { @apply scroll-mt-16 gap-2 rounded-xl bg-transparent; }
-  .shared-player .video-stage { min-height: min(10rem, 55dvh); }
+  .shared-player .video-stage { min-height: min(12rem, 55dvh); }
   .player-picture { @apply relative isolate overflow-x-clip; }
   .player-frame { @apply relative; container-type: inline-size; }
   .shared-player:is(:fullscreen, .video-expanded) :is(.player-picture, .player-frame) { @apply absolute inset-0; }
@@ -65,8 +65,22 @@
     padding-inline: max(.5rem, env(safe-area-inset-left)) max(.5rem, env(safe-area-inset-right));
     padding-bottom: max(.25rem, env(safe-area-inset-bottom));
   }
-  :is(.player-controls, .player-note-ui)[data-hidden="true"]:not(:focus-within) { @apply pointer-events-none opacity-0; }
-  .player-controls[data-hidden="true"]:has(:focus:not(:focus-visible)) { @apply pointer-events-none opacity-0; }
+  :is(.player-controls, .player-note-ui, .player-center-controls)[data-hidden="true"]:not(:focus-within) { @apply pointer-events-none opacity-0; }
+  :is(.player-controls, .player-center-controls)[data-hidden="true"]:has(:focus:not(:focus-visible)) { @apply pointer-events-none opacity-0; }
+  .player-center-controls {
+    @apply pointer-events-none absolute left-1/2 top-1/2 z-10 flex -translate-x-1/2 -translate-y-1/2 gap-2;
+  }
+  .player-center-controls[data-hidden="false"] .player-icon,
+  .player-center-controls:has(:focus-visible) .player-icon { @apply pointer-events-auto; }
+  .player-center-controls .player-icon { @apply relative size-11 rounded-full bg-black/55 hover:bg-black/80; }
+  .player-center-controls .player-icon span { @apply absolute bottom-1 text-[.55rem] font-semibold; }
+  .player-picture:has(.player-note-text) .player-center-controls {
+    @apply top-auto translate-y-0;
+    bottom: calc(4.25rem + env(safe-area-inset-bottom));
+  }
+  .player-picture:has(.player-note-text) .player-note-ui {
+    bottom: calc(7.25rem + env(safe-area-inset-bottom));
+  }
   .player-control-row { @apply flex min-w-0 items-center gap-1; }
   .player-icon {
     @apply inline-grid size-10 shrink-0 place-items-center rounded-md text-sm leading-none text-white hover:bg-white/20 focus-visible:outline-2 focus-visible:outline-[#c3f27d] disabled:opacity-45;
