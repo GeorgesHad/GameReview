@@ -88,9 +88,21 @@ Open **Analysis notes → Preview note** to see the clip and feedback together. 
 
 Open **Search & filters** in Analysis notes or Members when you need to narrow the list. The count shows how many filters are applied, and collapsing the controls keeps those filters active. Archived match search, player note filters, and Studio annotation filters also open on demand.
 
+## Prepare and upload recording qualities
+
+1. In a draft match, enter a recording title and select a source video. GameReview reads its dimensions, duration, size, codecs, frame rate and video bitrate locally. Sampled rates are labelled as estimates.
+2. Keep **Original quality** selected for unchanged H.264 MP4 with AAC or no audio, or select one or more compression presets. You can deselect the original. Presets that would upscale the source are disabled. The combined size estimate includes audio and container overhead. Actual encoded sizes vary.
+3. Select **Prepare selected versions**. For compression, choose a writable local folder in the browser prompt. Versions are encoded one at a time and saved as separate MP4 files in that folder. You can cancel preparation and keep completed files. Preparation transfers no media.
+4. Review the actual sizes and select **Upload prepared versions**. GameReview reserves storage for the full batch before any direct R2 transfers. Successful versions stay available if another fails. Use **Retry unfinished versions** or open **Recording qualities** and choose the exact saved file to resume after a reload. Keep the original and/or generated files used for upload. A fresh conversion may produce a different SHA-256.
+5. To restore an archived match, open the recording’s quality list and restore the desired versions with their exact saved files. At least one ready version per recording is required before republishing. Each additional stored version counts toward the existing application budget. Playback, clip downloads and recording sharing use the highest available resolution, then bitrate.
+
+Compression requires a secure browser context, AAC/H.264 support as needed, WebCodecs and writable File System Access. Use a current desktop Chrome or Edge browser, subject to the OS and available encoders. Original-quality uploads work independently of compression support. You can also convert externally and upload a compatible MP4 as the original. Conversion time, battery use and output size depend on the recording and device. Prefer a plugged-in desktop with sufficient free disk space for all planned outputs. AAC is copied when compatible or encoded if supported. A codec failure leaves the upload waiting for an explicit choice.
+
+For DEV rollout, open **GitHub Actions → Apply Supabase migrations** on `develop` after deployment. Run with **Apply** unchecked, review the plan, then run with **Apply** checked and verify `20261214000000` in both migration history columns. Existing single-file uploads remain available until the migration is applied. The private R2 bucket, CORS, credentials, Worker URL and storage budget use the existing configuration. Test with a short recording in the existing DEV environment and confirm that its qualities share one recording, each version counts toward the budget, a note still plays and downloads, and archiving removes each object. Check hardware performance and playback on physical devices where those results matter.
+
 ## Share a full recording
 
-As a coach or admin, expand **Share recording** on a ready recording, then choose **Generate download link** and **Copy link**. Anyone holding the link can open and save the original video for seven days or until the underlying object is removed, whichever comes first. The recipient can use the browser’s save action if the video opens inline. Keep the link private. App permission changes cannot revoke an issued link individually, and sharing leaves the match’s retention schedule in effect.
+As a coach or admin, expand **Share recording** on a ready recording, then choose **Generate download link** and **Copy link**. Anyone holding the link can open and save the primary video file for seven days or until the underlying object is removed, whichever comes first. The recipient can use the browser’s save action if the video opens inline. Keep the link private. App permission changes cannot revoke an issued link individually, and sharing leaves the match’s retention schedule in effect.
 
 ## Watch match footage and notes
 

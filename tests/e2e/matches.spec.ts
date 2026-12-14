@@ -247,3 +247,128 @@ test('recovers a match upload after reload and appends a previewed CSV without l
   await expect(page.getByText(noteText, { exact: true })).toBeVisible();
   expect(restoreRequests).toBe(1);
 });
+
+test('prepares two disk-backed qualities locally and retries only the unfinished upload', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop-chromium', 'Encoding and writable folder access are exercised in desktop Chromium.');
+  test.setTimeout(60_000);
+  const { ALL_FORMATS, BufferSource, Input } = await import('mediabunny');
+  const inputPath = 'tests/fixtures/quality-source-avc-aac.mp4';
+  const source = new Input({ formats: ALL_FORMATS, source: new BufferSource(await readFile(inputPath)) });
+  const sourceAudioStart = await (await source.getPrimaryAudioTrack())!.getFirstTimestamp();
+  source.dispose();
+  const token = `eyJhbGciOiJIUzI1NiJ9.${Buffer.from(JSON.stringify({ sub: user.id, exp: Date.now() / 1000 + 1800 })).toString('base64url')}.fixture`;
+  const uploads = new Map<string, Buffer>();
+  const starts: string[] = [];
+  const completed: string[] = [];
+  let failed = false;
+  let batch: { id: string; durationMs: number; files: { quality: string; size: number; sha256: string; width: number; height: number }[] } | undefined;
+  let reservations = 0;
+  const detail = {
+    id: match, opponent: 'Quality Rovers', date: '2026-11-29', status: 'draft', deleting: false, qualityUploads: true,
+    storage: { limit: 250_000_000, used: 0, reserved: 0 }, recordings: [],
+  };
+  // Substitute a test-only local folder for the OS directory chooser. The worker still writes real disk-backed files.
+  await page.addInitScript(() => Object.defineProperty(window, 'showDirectoryPicker', {
+    value: () => navigator.storage.getDirectory(),
+  }));
+  await page.route(`${auth}/**`, (route) => route.request().method() === 'OPTIONS'
+    ? route.fulfill({ status: 204, headers: cors }) : route.fulfill({ headers: cors, json: user }));
+  await page.route('**/api/v1/auth/password', (route) => route.fulfill({ json: { access_token: token, refresh_token: 'fixture-refresh' } }));
+  await page.route('**/api/v1/me', (route) => route.fulfill({ json: {
+    userId: user.id, displayName: 'Coach', username: 'coach',
+    teams: [{ id: team, name: 'Green FC', role: 'coach', categories: [{ id: category, name: 'General' }] }],
+  } }));
+  await page.route(`${r2}/**`, (route) => {
+    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+    expect(route.request().method()).toBe('PUT');
+    const key = new URL(route.request().url()).pathname.slice(1);
+    uploads.set(key, route.request().postDataBuffer()!);
+    return route.fulfill({ status: 200, headers: { ...cors, ETag: '"test"', 'Access-Control-Expose-Headers': 'ETag' } });
+  });
+  await page.route(`**${base}**`, (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const path = url.pathname.slice(base.length);
+    if (path === '') return route.fulfill({ json: { items: [detail], next: null } });
+    if (path === `/${match}`) return route.fulfill({ json: detail });
+    if (path.endsWith('/players')) return route.fulfill({ json: [] });
+    if (path.endsWith('/recordings/qualities')) {
+      reservations++;
+      batch = request.postDataJSON();
+      expect(batch!.durationMs).toBe(2500);
+      expect(batch!.files.map((file) => file.quality)).toEqual(['1080-balanced', '720-low']);
+      return route.fulfill({ status: 201, json: { id: batch!.id } });
+    }
+    if (path.includes('/qualities/')) {
+      expect(path).toContain(`/recordings/${batch!.id}/`);
+      const quality = path.split('/').at(-1)!;
+      starts.push(quality);
+      const { size, sha256 } = batch!.files.find((item) => item.quality === quality)!;
+      expect(request.postDataJSON()).toEqual({ size, sha256 });
+      if (quality === '720-low' && !failed) {
+        failed = true;
+        return route.fulfill({ status: 502, json: { error: { message: 'Simulated R2 start failure' } } });
+      }
+      return route.fulfill({ json: { status: 'uploading', expiresAt: new Date(Date.now() + 3_600_000).toISOString() } });
+    }
+    const quality = url.searchParams.get('quality')!;
+    if (path.endsWith('/parts')) return route.fulfill({ json: { completed: uploads.has(quality) ? [1] : [] } });
+    if (path.endsWith('/parts/1')) return route.fulfill({ json: { url: `${r2}/${quality}`, expiresIn: 900 } });
+    if (path.endsWith('/complete')) {
+      completed.push(quality);
+      return route.fulfill({ json: { status: 'ready' } });
+    }
+    return route.fulfill({ json: { items: [], next: null } });
+  });
+
+  await page.goto(`/app/matches/${match}?team=${team}&category=${category}`);
+  await page.getByLabel('Username').fill('coach');
+  await page.getByLabel('Password', { exact: true }).fill('test-password');
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  const file = page.getByLabel('Source video');
+  await file.setInputFiles(clipPath, { timeout: 7000 });
+  await expect(page.getByText(/Original quality \(160 × 90\)/)).toBeVisible();
+  await expect(page.getByRole('checkbox', { name: /720p Low Bandwidth/ })).toBeDisabled();
+  await page.getByLabel('Recording title').fill('First half');
+  await file.setInputFiles(inputPath);
+  await expect(page.getByText(/1920 × 1080.*24\.0 fps estimated.*H\.264 \/ AAC/)).toBeVisible();
+  const original = page.getByRole('checkbox', { name: /Original quality/ });
+  await expect(original).toBeChecked();
+  await original.uncheck();
+  await page.getByRole('checkbox', { name: /1080p Balanced/ }).check();
+  await page.getByRole('checkbox', { name: /720p Low Bandwidth/ }).check();
+  await expect(page.getByText(/Combined estimate/)).toBeVisible();
+  await page.getByRole('button', { name: 'Prepare selected versions' }).click();
+  await expect(page.getByRole('button', { name: 'Upload prepared versions' })).toBeVisible({ timeout: 35_000 });
+  await expect(page.getByText(/Saved locally/)).toHaveCount(2);
+  expect(uploads.size).toBe(0);
+  expect(reservations).toBe(0);
+
+  await page.getByRole('button', { name: 'Upload prepared versions' }).click();
+  await expect(page.getByRole('alert')).toContainText('720p Low Bandwidth: Simulated R2 start failure');
+  expect(completed).toEqual(['1080-balanced']);
+  await page.getByRole('button', { name: 'Retry unfinished versions' }).click();
+  await expect(page.getByText('Selected recording versions uploaded and verified.')).toBeVisible();
+  expect(reservations).toBe(1);
+  expect(starts).toEqual(['1080-balanced', '720-low', '720-low']);
+  expect(completed).toEqual(['1080-balanced', '720-low']);
+  for (const variant of batch!.files) {
+    const bytes = uploads.get(variant.quality)!;
+    expect(bytes.length).toBe(variant.size);
+    expect(createHash('sha256').update(bytes).digest('hex')).toBe(variant.sha256);
+    expect(bytes.indexOf('moov')).toBeLessThan(bytes.indexOf('mdat'));
+    const output = new Input({ formats: ALL_FORMATS, source: new BufferSource(bytes) });
+    try {
+      const video = (await output.getPrimaryVideoTrack())!;
+      const audio = (await output.getPrimaryAudioTrack())!;
+      expect(await video.getCodec()).toBe('avc');
+      expect(await audio.getCodec()).toBe('aac');
+      expect(await video.getDisplayWidth()).toBe(variant.quality === '720-low' ? 1280 : 1920);
+      expect(await video.getDisplayHeight()).toBe(variant.quality === '720-low' ? 720 : 1080);
+      expect((await video.computePacketStats(60)).averagePacketRate).toBeCloseTo(24, 1);
+      expect(await video.getFirstTimestamp()).toBeCloseTo(0, 2);
+      expect(await audio.getFirstTimestamp()).toBeCloseTo(sourceAudioStart, 2);
+      expect(await output.computeDuration()).toBeCloseTo(2.5, 2);
+    } finally { output.dispose(); }
+  }
+});

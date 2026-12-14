@@ -13,6 +13,19 @@ export const matchInput = z.strictObject({
   venue: z.nullable(z.enum(['home', 'away', 'neutral'])),
 });
 export const recordingInput = z.strictObject({ ...newRecording.shape, title: recordingTitle });
+export const qualityPreset = z.enum(['original', '1080-high', '1080-balanced', '1080-data-saver', '720-low']);
+export type QualityPreset = z.infer<typeof qualityPreset>;
+const dimension = z.int().check(z.minimum(1), z.maximum(16384));
+const qualityFile = z.strictObject({
+  quality: qualityPreset, name: newRecording.shape.name, size: newRecording.shape.size, sha256: newRecording.shape.sha256,
+  width: dimension, height: dimension, bitrate: z.nullable(z.int().check(z.minimum(1), z.maximum(2_147_483_647))),
+});
+export type QualityFile = z.infer<typeof qualityFile>;
+export const recordingQualitiesInput = z.strictObject({
+  id: newRecording.shape.id, title: recordingTitle, durationMs: newRecording.shape.durationMs,
+  files: z.array(qualityFile).check(z.minLength(1), z.maxLength(5), z.refine((files) =>
+    new Set(files.map(({ quality }) => quality)).size === files.length)),
+});
 export const retentionInput = z.strictObject({ retentionDays: z.nullable(z.union([z.literal(7), z.literal(14), z.literal(30)])) });
 export type RetentionDays = z.infer<typeof retentionInput>['retentionDays'];
 export const restoreInput = z.strictObject({ size: newRecording.shape.size, sha256: newRecording.shape.sha256 });
@@ -60,8 +73,12 @@ export type StorageBreakdown = {
 };
 export type MatchRecording = Omit<Recording, 'status'> & {
   status: Recording['status'] | 'archived'; importKey: string; title: string; order: number; restoration?: boolean; noteCount?: number;
+  qualities?: RecordingQuality[];
 };
-export type MatchDetail = MatchSummary & { recordings: MatchRecording[]; storage?: StorageTotals };
+export type RecordingQuality = Omit<QualityFile, 'width' | 'height'> & {
+  width: number | null; height: number | null; primary: boolean; status: MatchRecording['status']; busyUntil: string | null; expiresAt: string;
+};
+export type MatchDetail = MatchSummary & { recordings: MatchRecording[]; storage?: StorageTotals; qualityUploads?: boolean };
 export type Player = { id: string; name: string; username: string | null };
 export type NoteInput = z.infer<typeof noteInput>;
 export type Note = Omit<NoteInput, 'players'> & {

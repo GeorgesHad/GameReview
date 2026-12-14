@@ -618,6 +618,66 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/RecordingUpload' }
         default: { $ref: '#/components/responses/AccountError' }
+  /api/v1/teams/{teamId}/categories/{categoryId}/matches/{matchId}/recordings/qualities:
+    parameters:
+      - { $ref: '#/components/parameters/TeamId' }
+      - { $ref: '#/components/parameters/CategoryId' }
+      - { $ref: '#/components/parameters/MatchId' }
+    post:
+      operationId: reserveMatchRecordingQualities
+      summary: Atomically reserve storage for all prepared files under one new logical recording. Draft matches and category staff only.
+      security: [{ AppBearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RecordingQualityBatch' }
+      responses:
+        '201':
+          description: Reservation accepted. Exact retries with the same ID reuse the reservation.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id]
+                properties:
+                  id: { type: string, format: uuid }
+        default: { $ref: '#/components/responses/AccountError' }
+  /api/v1/teams/{teamId}/categories/{categoryId}/matches/{matchId}/recordings/{recordingId}/qualities/{quality}:
+    parameters:
+      - { $ref: '#/components/parameters/TeamId' }
+      - { $ref: '#/components/parameters/CategoryId' }
+      - { $ref: '#/components/parameters/MatchId' }
+      - { $ref: '#/components/parameters/MatchRecordingId' }
+      - { name: quality, in: path, required: true, schema: { $ref: '#/components/schemas/RecordingQualityPreset' } }
+    post:
+      operationId: startMatchRecordingQuality
+      summary: Validate the exact saved file and start, resume or restore this recording quality. Category staff only.
+      security: [{ AppBearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MatchRestoreInput' }
+      responses:
+        '200':
+          description: Current upload or availability status for the selected quality.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecordingUpload' }
+        default: { $ref: '#/components/responses/AccountError' }
+    delete:
+      operationId: cancelMatchRecordingQuality
+      summary: Cancel one incomplete quality with verified R2 cleanup. Category staff only.
+      security: [{ AppBearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MatchDelete' }
+      responses:
+        '204': { description: Quality reservation released. File identity and other qualities are retained. }
+        default: { $ref: '#/components/responses/AccountError' }
   /api/v1/teams/{teamId}/categories/{categoryId}/matches/{matchId}/recordings/order:
     parameters:
       - { $ref: '#/components/parameters/TeamId' }
@@ -664,9 +724,15 @@ paths:
             schema: { $ref: '#/components/schemas/MatchRecordingDelete' }
       responses:
         '204': { description: Recording and quota reservation removed. }
+        '202':
+          description: One quality removed. Repeat the same request to continue bounded cleanup.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MatchCleanup' }
         default: { $ref: '#/components/responses/AccountError' }
   /api/v1/teams/{teamId}/categories/{categoryId}/matches/{matchId}/recordings/{recordingId}/parts:
     parameters:
+      - { $ref: '#/components/parameters/RecordingQualityQuery' }
       - { $ref: '#/components/parameters/TeamId' }
       - { $ref: '#/components/parameters/CategoryId' }
       - { $ref: '#/components/parameters/MatchId' }
@@ -689,6 +755,7 @@ paths:
         default: { $ref: '#/components/responses/AccountError' }
   /api/v1/teams/{teamId}/categories/{categoryId}/matches/{matchId}/recordings/{recordingId}/parts/{part}:
     parameters:
+      - { $ref: '#/components/parameters/RecordingQualityQuery' }
       - { $ref: '#/components/parameters/TeamId' }
       - { $ref: '#/components/parameters/CategoryId' }
       - { $ref: '#/components/parameters/MatchId' }
@@ -707,6 +774,7 @@ paths:
         default: { $ref: '#/components/responses/AccountError' }
   /api/v1/teams/{teamId}/categories/{categoryId}/matches/{matchId}/recordings/{recordingId}/complete:
     parameters:
+      - { $ref: '#/components/parameters/RecordingQualityQuery' }
       - { $ref: '#/components/parameters/TeamId' }
       - { $ref: '#/components/parameters/CategoryId' }
       - { $ref: '#/components/parameters/MatchId' }
@@ -1246,6 +1314,11 @@ components:
       in: path
       required: true
       schema: { type: string, format: uuid }
+    RecordingQualityQuery:
+      name: quality
+      in: query
+      description: Required for a recording created with a quality batch. Omit for legacy uploads.
+      schema: { $ref: '#/components/schemas/RecordingQualityPreset' }
     MatchNoteId:
       name: noteId
       in: path
@@ -1383,6 +1456,7 @@ components:
           properties:
             recordings: { type: array, items: { $ref: '#/components/schemas/MatchRecording' } }
             storage: { $ref: '#/components/schemas/MatchStorage' }
+            qualityUploads: { type: boolean, description: Staff only. The recording quality API is available. }
     MatchDelete:
       type: object
       required: [confirm]
@@ -1423,6 +1497,48 @@ components:
             busyUntil: { type: [string, 'null'], format: date-time }
             restoration: { type: boolean }
             noteCount: { type: integer, minimum: 0, description: Staff only. }
+            qualities:
+              type: array
+              description: Staff only for recordings created with a quality batch.
+              items: { $ref: '#/components/schemas/RecordingQuality' }
+    RecordingQualityPreset:
+      type: string
+      enum: [original, 1080-high, 1080-balanced, 1080-data-saver, 720-low]
+    RecordingQualityFile:
+      type: object
+      required: [quality, name, size, sha256, width, height, bitrate]
+      properties:
+        quality: { $ref: '#/components/schemas/RecordingQualityPreset' }
+        name: { type: string, minLength: 5, maxLength: 240 }
+        size: { type: integer, minimum: 1, maximum: 9750000000 }
+        sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+        width: { type: integer, minimum: 1, maximum: 16384 }
+        height: { type: integer, minimum: 1, maximum: 16384 }
+        bitrate: { type: [integer, 'null'], minimum: 1, maximum: 2147483647, description: Video bitrate in bits per second, estimated or configured when unavailable. }
+    RecordingQuality:
+      allOf:
+        - $ref: '#/components/schemas/RecordingQualityFile'
+        - type: object
+          required: [status, expiresAt, busyUntil, primary]
+          properties:
+            status: { enum: [starting, uploading, completing, ready, deleting, archived] }
+            expiresAt: { type: string, format: date-time }
+            busyUntil: { type: [string, 'null'], format: date-time }
+            primary: { type: boolean }
+    RecordingQualityBatch:
+      allOf:
+        - $ref: '#/components/schemas/MatchRecordingTitle'
+        - type: object
+          required: [id, durationMs, files]
+          properties:
+            id: { type: string, format: uuid }
+            durationMs: { type: integer, minimum: 1, maximum: 86400000 }
+            files:
+              type: array
+              minItems: 1
+              maxItems: 5
+              description: Each selected preset must appear once.
+              items: { $ref: '#/components/schemas/RecordingQualityFile' }
     MatchRecordingOrder:
       type: object
       required: [ids]
@@ -1439,6 +1555,11 @@ components:
       properties:
         url: { type: string, format: uri }
         expiresIn: { type: integer, minimum: 1, maximum: 1800 }
+    RecordingQualityQuery:
+      name: quality
+      in: query
+      description: Required for a recording created with a quality batch. Omit for legacy uploads.
+      schema: { $ref: '#/components/schemas/RecordingQualityPreset' }
     MatchNoteId:
       type: object
       required: [id]

@@ -888,6 +888,129 @@ it('renews restoration and DEV lab uploads using the same inactivity policy', as
   expect(await labActivity('reconcile', parts, abandoned!.busy_until)).toBeNull();
 });
 
+it('reserves qualities atomically and keeps one logical timeline through failures, playback, archive and restoration', async () => {
+  const match = await makeMatch();
+  const rec = id(992);
+  const otherMatch = await makeMatch();
+  const nextRecording = id(993);
+  const before = await totals() as { used: number; reserved: number; cleanup: number };
+  const floor = before.used + before.reserved + before.cleanup;
+  const low = { quality: '720-low', name: 'half-720.mp4', size: 30, sha256: 'c'.repeat(64), width: 1280, height: 720, bitrate: 1_500_000 };
+  const balanced = { quality: '1080-balanced', name: 'half-balanced.mp4', size: 70, sha256: 'b'.repeat(64), width: 1920, height: 1080, bitrate: 4_000_000 };
+  const high = { quality: '1080-high', name: 'half-high.mp4', size: 90, sha256: 'd'.repeat(64), width: 1920, height: 1080, bitrate: 5_000_000 };
+  const createBatch = (cap: number, actor = coach, scope = category, targetMatch = match, recording = rec) =>
+    sql('select app_reserve_recording_qualities($1,$2,$3,$4,$5,$6) as value', actor, team, scope, targetMatch, recording,
+      { cap, durationMs: 5000, title: 'First half', files: [low, balanced, high] });
+  await expect(createBatch(floor + 190, first)).rejects.toMatchObject({ message: 'MATCH_SCOPE_REQUIRED' });
+  await expect(createBatch(floor + 190, coach, otherCategory)).rejects.toMatchObject({ message: 'MATCH_SCOPE_REQUIRED' });
+  await expect(createBatch(floor + 189)).rejects.toMatchObject({ message: 'QUOTA_EXCEEDED' });
+  expect(await matches(coach, match, 'detail')).toMatchObject({ qualityUploads: true, recordings: [] });
+  expect(await totals()).toEqual(before);
+  expect(await createBatch(floor + 190)).toEqual({ id: rec });
+  expect(await createBatch(floor + 190)).toEqual({ id: rec });
+  await expect(createBatch(floor + 190, admin, category, otherMatch, nextRecording)).rejects.toMatchObject({ message: 'QUOTA_EXCEEDED' });
+  expect(await totals()).toMatchObject({ used: before.used, reserved: before.reserved + 190 });
+
+  type Physical = Upload & { asset_id: string; object_key: string; size_bytes: number };
+  const selectQuality = (quality: string) => uploads<Physical>(match, rec, 'get', { quality });
+  const start = (file: typeof low, digest = file.sha256) => uploads<{ result: string; row: Physical }>(match, rec, 'reserve', {
+    quality: file.quality, sha256: digest, size: file.size, cap: floor + 190, restore: true,
+  });
+  const transition = (file: typeof low, row: Physical, action: string, changes: object = {}) => uploads<Physical>(
+    match, rec, action, { quality: file.quality, asset: row.asset_id, ...state(row), ...changes },
+  );
+  const complete = async (file: typeof low, row: Physical) => {
+    const active = await transition(file, row, 'change', { status: 'uploading', upload_id: row.asset_id });
+    const completing = await transition(file, active, 'claim', { status: 'completing' });
+    return transition(file, completing, 'change', { status: 'ready' });
+  };
+  await expect(uploads(match, rec, 'get')).rejects.toMatchObject({ message: 'RECORDING_NOT_FOUND' });
+  const lowStart = await start(low);
+  expect(lowStart).toMatchObject({ result: 'created', row: { status: 'starting', size_bytes: low.size } });
+  expect(await start(low)).toMatchObject({ result: 'existing' });
+  const lowReady = await complete(low, lowStart.row);
+  expect(await matches(coach, match, 'playback', { id: rec })).toMatchObject({ object_key: lowReady.object_key, size_bytes: low.size });
+  await expect(start(balanced, sha256)).rejects.toMatchObject({ message: 'RESTORE_FILE_MISMATCH' });
+  const rejected = (await start(balanced)).row;
+  expect(await transition(balanced, rejected, 'remove')).toMatchObject({ removed: true });
+  expect(await totals()).toMatchObject({ used: before.used + 30, reserved: before.reserved + 90 });
+  expect(await selectQuality(low.quality)).toMatchObject({ status: 'ready', asset_id: lowReady.asset_id });
+  const retry = (await start(balanced)).row;
+  expect(retry.object_key).not.toBe(rejected.object_key);
+  const balancedReady = await complete(balanced, retry);
+  const highStart = (await start(high)).row;
+  const highReady = await complete(high, highStart);
+  expect(await matches(coach, match, 'detail')).toMatchObject({ recordings: [{
+    id: rec, durationMs: 5000, qualities: [{ quality: high.quality, primary: true },
+      { quality: balanced.quality, primary: false }, { quality: low.quality, primary: false }],
+  }] });
+  const note = await analysis<{ id: string }>(coach, match, 'save', {
+    recording: rec, startMs: 1000, endMs: 3000, audience: 'category', players: [], text: 'Same logical timeline',
+  });
+  await sql('select app_publish_match_notes($1,$2,$3,$4,$5) as value', coach, team, category, match, [note.id]);
+  await matches(coach, match, 'publish');
+  const clip = () => sql('select app_player_note_action($1,$2,$3,$4,$5,false) as value', first, team, category, match, note.id);
+  expect(await clip()).toMatchObject({ objectKey: highReady.object_key, size: high.size, startMs: 1000, endMs: 3000 });
+  expect(await matches(first, match, 'detail')).toMatchObject({ recordings: [{ id: rec }] });
+  expect(JSON.stringify(await matches(first, match, 'detail'))).not.toContain('qualities');
+  await db.query("update recording_assets set verify_after=now() - interval '1 day' where id=$1", [highReady.asset_id]);
+  const verify = (await claimAsset(highReady.asset_id, 'verify'))!;
+  await finishAsset(verify.id, verify.token, 'unavailable');
+  expect(await clip()).toMatchObject({ objectKey: balancedReady.object_key, size: balanced.size });
+  expect(await matches(coach, match, 'detail')).toMatchObject({ status: 'published' });
+
+  expect(await archive(match)).toEqual({ pending: true });
+  expect(await totals()).toMatchObject({ used: before.used, cleanup: before.cleanup + 190 });
+  const archived = new Set<string>();
+  for (let index = 0; index < 3; index++) {
+    const [id] = await candidates('cleanup', match);
+    const job = (await claimAsset(id!, 'cleanup', match))!;
+    await finishAsset(job.id, job.token, 'deleted');
+    archived.add(job.key);
+  }
+  expect(archived).toEqual(new Set([lowReady.object_key, balancedReady.object_key, highReady.object_key]));
+  expect(await totals()).toEqual(before);
+  expect(await analysis(coach, match, 'list')).toMatchObject([{ id: note.id, recording: rec }]);
+  await expect(start(low, sha256)).rejects.toMatchObject({ message: 'RESTORE_FILE_MISMATCH' });
+  const restoration = (await start(low)).row;
+  expect(restoration.object_key).not.toBe(lowReady.object_key);
+  await complete(low, restoration);
+  await matches(admin, match, 'publish');
+  expect(await clip()).toMatchObject({ objectKey: restoration.object_key, size: low.size, startMs: 1000, endMs: 3000 });
+  expect(await matches(coach, match, 'delete')).toEqual({ recordingId: rec });
+  const extra = (await start(balanced).catch(() => null));
+  expect(extra).toBeNull();
+  const selected = await uploads<Physical>(match, rec, 'get', { cleanup: true });
+  const deletion = await uploads<Physical>(match, rec, 'claim', { ...state(selected), cleanup: true, status: 'deleting' });
+  expect(await uploads(match, rec, 'remove', { ...state(deletion), cleanup: true })).toMatchObject({ removed: true });
+  expect(await matches(coach, match, 'delete')).toEqual({ recordingId: null });
+  expect(await totals()).toEqual(before);
+});
+
+it('removes each physical quality before dropping a logical recording and releasing its remaining quota', async () => {
+  const match = await makeMatch();
+  const rec = id(994);
+  const before = await totals() as { cleanup: number };
+  const files = [
+    { quality: 'original', name: 'original.mp4', size: 31, sha256, width: 1920, height: 1080, bitrate: 7_000_000 },
+    { quality: '720-low', name: 'low.mp4', size: 18, sha256: 'e'.repeat(64), width: 1280, height: 720, bitrate: 1_500_000 },
+  ];
+  await sql('select app_reserve_recording_qualities($1,$2,$3,$4,$5,$6) as value', coach, team, category, match, rec,
+    { cap: 9_750_000_000, durationMs: 5000, title: 'Disposable', files });
+  expect(await matches(coach, match, 'delete')).toEqual({ recordingId: rec });
+  const deleteGeneration = async () => {
+    const row = await uploads<Upload & { asset_id: string }>(match, rec, 'get', { cleanup: true });
+    const claimed = await uploads<Upload>(match, rec, 'claim', { ...state(row), asset: row.asset_id, cleanup: true, status: 'deleting' });
+    return uploads(match, rec, 'remove', { ...state(claimed), asset: row.asset_id, cleanup: true });
+  };
+  expect(await deleteGeneration()).toMatchObject({ pending: true });
+  expect(await matches(coach, match, 'delete')).toEqual({ recordingId: rec });
+  expect(await totals()).toMatchObject({ cleanup: before.cleanup + 18 });
+  expect(await deleteGeneration()).toMatchObject({ removed: true });
+  expect(await matches(coach, match, 'delete')).toEqual({ recordingId: null });
+  expect(await totals()).toMatchObject(before);
+});
+
 it('lets team admins remove players and coaches while preserving admin memberships and history', async () => {
   const player = id(210);
   const member = id(211);

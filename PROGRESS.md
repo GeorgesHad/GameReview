@@ -45,3 +45,5 @@ Adaptive parallel uploads are implemented for new match recordings and restorati
 The DEV deployment targets the renamed `gamereview` Worker on `sportsfusion`. The origin migration uses the existing database and bucket. Dashboard readiness and hosted verification are tracked in the migration checklist. [DEV origin migration](docs/operations.md#dev-origin-migration)
 
 Player review opens the first available highlight paused with its feedback expanded. Shared playback adds three-second buttons, gestures and focused keyboard shortcuts. Players see elapsed clip time.
+
+Recording quality uploads support local source inspection, sequential optional compression, atomic storage reservations and independent retries under one recording ID. Playback, sharing and note downloads use the highest ready quality. Migration `20261214000000` enables the new interface and preserves legacy single-file recordings. Hosted migration, short live R2 verification and physical-device encoding and playback checks are pending. [Coach guide and DEV rollout](README.md#prepare-and-upload-recording-qualities)

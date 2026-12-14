@@ -8,7 +8,7 @@ function aborted(signal: AbortSignal) {
   return signal.reason ?? new DOMException('Upload paused', 'AbortError');
 }
 
-function hashFile(file: File, signal: AbortSignal, report: (bytes: number) => void): Promise<string> {
+export function hashFile(file: File, signal: AbortSignal, report: (bytes: number) => void): Promise<string> {
   return new Promise((resolve, reject) => {
     signal.throwIfAborted();
     const worker = new Worker(new URL('./hash.worker.ts', import.meta.url), { type: 'module' });

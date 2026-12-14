@@ -4,7 +4,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod/mini';
 import type { ZodMiniType } from 'zod/mini';
 import { entityId } from '../../../shared/contracts/accounts';
-import { csvImportInput, csvPreviewInput, deleteNotesInput, matchInput, maxCsvBytes, noteInput, noteRecordingInput, orderInput, parseTimestamp, publication, publishNotesInput, recordingInput, recordingTitle, restoreInput, retentionInput, timestamp, viewingFilter } from '../../../shared/contracts/matches';
+import { csvImportInput, csvPreviewInput, deleteNotesInput, matchInput, maxCsvBytes, noteInput, noteRecordingInput, orderInput, parseTimestamp, publication, publishNotesInput, qualityPreset, recordingInput, recordingQualitiesInput, recordingTitle, restoreInput, retentionInput, timestamp, viewingFilter } from '../../../shared/contracts/matches';
 import type { ImportResult, MatchDetail, MatchSummary, Note, NoteRecordingResult, Page, Player } from '../../../shared/contracts/matches';
 import { authConfig } from '../accounts/routes';
 import { verifySupabaseUser } from '../accounts/supabase';
@@ -23,6 +23,7 @@ const base = '/teams/:teamId/categories/:categoryId/matches';
 const match = `${base}/:matchId`;
 const recordings = `${match}/recordings`;
 const recording = `${recordings}/:recordingId`;
+const recordingQuality = `${recording}/qualities/:quality`;
 const notes = `${match}/notes`;
 const csv = `${match}/csv`;
 
@@ -76,7 +77,15 @@ function storage(c: Context<AppEnv>) {
 
 function upload(c: Context<AppEnv>, db: MatchRepository, title?: string, cleanup?: boolean) {
   const cap = capacity(c);
-  return new VideoService(new MatchUploadRepository(db, cap, title, cleanup), storage(c));
+  const value = c.req.query('quality');
+  return new VideoService(new MatchUploadRepository(db, cap, title, cleanup, undefined, false,
+    value === undefined || cleanup ? undefined : parseQuality(value)), storage(c));
+}
+
+function parseQuality(value: string | undefined) {
+  const parsed = qualityPreset.safeParse(value);
+  if (!parsed.success) throw new ApiError(422, 'INVALID_QUALITY', 'Choose a supported recording quality.');
+  return parsed.data;
 }
 
 function page<T extends { id: string }>(rows: T[]): Page<T> {
@@ -160,6 +169,27 @@ matchRoutes.post(recordings, metadataBody, async (c) => {
   const { title, ...metadata } = await input(c, recordingInput);
   return c.json(await upload(c, db, title).start(metadata));
 });
+matchRoutes.post(`${recordings}/qualities`, metadataBody, async (c) => {
+  const db = await matchRepository(c);
+  const { id: recording, ...metadata } = await input(c, recordingQualitiesInput);
+  storage(c);
+  return c.json(await db.reserveQualities(recording, { ...metadata, cap: capacity(c) }), 201);
+});
+matchRoutes.post(recordingQuality, metadataBody, async (c) => {
+  const db = await matchRepository(c);
+  const quality = parseQuality(c.req.param('quality'));
+  const file = await input(c, restoreInput);
+  const service = new VideoService(new MatchUploadRepository(db, capacity(c), '', false, undefined, true, quality), storage(c));
+  return c.json(await service.start({ ...file, id: recordingId(c), durationMs: 0, name: '' }));
+});
+matchRoutes.delete(recordingQuality, metadataBody, async (c) => {
+  const db = await matchRepository(c);
+  await input(c, confirmed);
+  const quality = parseQuality(c.req.param('quality'));
+  const service = new VideoService(new MatchUploadRepository(db, capacity(c), '', true, undefined, false, quality), storage(c));
+  await service.delete(recordingId(c));
+  return c.body(null, 204);
+});
 matchRoutes.post(`${recording}/restore`, metadataBody, async (c) => {
   const db = await matchRepository(c);
   const original = await input(c, restoreInput);
@@ -182,9 +212,10 @@ matchRoutes.delete(recording, metadataBody, async (c) => {
   const db = await matchRepository(c);
   const { noteCount } = await input(c, confirmRecording);
   const cap = capacity(c);
-  const service = new VideoService(new MatchUploadRepository(db, cap, '', true, noteCount), storage(c));
+  const repository = new MatchUploadRepository(db, cap, '', true, noteCount);
+  const service = new VideoService(repository, storage(c));
   await service.delete(recordingId(c));
-  return c.body(null, 204);
+  return repository.pendingDeletion ? c.json({ pending: true }, 202) : c.body(null, 204);
 });
 matchRoutes.get(`${recording}/parts`, async (c) =>
   c.json(await upload(c, await matchRepository(c)).listParts(recordingId(c), c.req.query('part') === undefined ? undefined : Number(c.req.query('part')))));

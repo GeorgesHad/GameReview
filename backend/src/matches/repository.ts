@@ -1,4 +1,4 @@
-import type { MatchScope, StorageBreakdown } from '../../../shared/contracts/matches';
+import type { MatchScope, QualityPreset, StorageBreakdown } from '../../../shared/contracts/matches';
 import type { NewRecording } from '../../../shared/contracts/video-poc';
 import { serverHeaders, supabaseFetch } from '../accounts/supabase';
 import type { AuthConfig } from '../accounts/supabase';
@@ -14,7 +14,9 @@ const errors: Record<string, string> = {
   MATCH_EXPIRED: 'The availability period ended. Archive this match to continue.',
   MATCH_NOT_PUBLISHED: 'Publish the match before setting its availability.',
   MATCH_NOT_ARCHIVED: 'This match is not archived.',
-  RESTORE_FILE_MISMATCH: 'Choose the exact original video file. Its size or fingerprint does not match.',
+  RESTORE_FILE_MISMATCH: 'Choose the exact file previously selected for this quality. Its size or fingerprint does not match.',
+  QUOTA_EXCEEDED: 'The selected versions exceed the available storage budget. Free space or choose fewer versions.',
+  RECORDING_CONFLICT: 'This upload ID belongs to a different recording.',
   MATCH_ARCHIVED: 'This match is archived.',
   MATCH_INCOMPLETE: 'Finish or remove each intended recording before publishing. At least one ready recording is required.',
   DRAFT_REQUIRED: 'Unpublish this match before adding or removing recordings.',
@@ -83,6 +85,10 @@ export class MatchRepository {
     return this.rpc<T>('app_match_upload', { ...this.scope, p_recording: id, p_action: action, p_data: data });
   }
 
+  reserveQualities(id: string, data: object) {
+    return this.rpc<{ id: string }>('app_reserve_recording_qualities', { ...this.scope, p_recording: id, p_data: data });
+  }
+
   partActivity(row: VideoRow, sign: boolean, parts: PartProgress[]) {
     return this.rpc<string | null>('app_match_part_activity', { ...this.scope, p_recording: row.id,
       p_asset: row.asset_id, p_sign: sign, p_parts: parts });
@@ -134,14 +140,20 @@ export async function matchRpc<T>(config: AuthConfig, name: string, args: object
 }
 
 export class MatchUploadRepository {
-  constructor(private readonly db: MatchRepository, private readonly limit: number, private readonly title = '', private readonly cleanup = false, private readonly noteCount?: number, private readonly restore = false) {}
+  pendingDeletion = false;
+
+  constructor(private readonly db: MatchRepository, private readonly limit: number, private readonly title = '', private readonly cleanup = false, private readonly noteCount?: number, private readonly restore = false, private readonly quality?: QualityPreset) {}
+
+  private get selection() {
+    return { ...(this.quality && { quality: this.quality }), ...(this.cleanup && { cleanup: true }) };
+  }
 
   async get(id: string) {
-    return (await this.db.uploads<VideoRow | null>(id, 'get', { cleanup: this.cleanup })) ?? undefined;
+    return (await this.db.uploads<VideoRow | null>(id, 'get', { cleanup: this.cleanup, ...this.selection })) ?? undefined;
   }
 
   reserve(recording: NewRecording) {
-    return this.db.uploads<Reservation>(recording.id, 'reserve', { ...recording, title: this.title, cap: this.limit, ...(this.restore && { restore: true }) });
+    return this.db.uploads<Reservation>(recording.id, 'reserve', { ...recording, title: this.title, cap: this.limit, ...this.selection, ...(this.restore && { restore: true }) });
   }
 
   async partActivity(row: VideoRow, sign: boolean, parts: PartProgress[]) {
@@ -159,11 +171,13 @@ export class MatchUploadRepository {
   }
 
   async remove(row: VideoRow) {
-    if (!await this.transition<{ removed: true } | null>(row, 'remove')) throw this.changed();
+    const result = await this.transition<{ removed: true; pending?: boolean } | null>(row, 'remove');
+    if (!result) throw this.changed();
+    this.pendingDeletion = result.pending === true;
   }
 
   private transition<T>(row: VideoRow, action: string, changes: object = {}) {
-    return this.db.uploads<T>(row.id, action, { previous: row.status, lease: row.busy_until, ...(row.asset_id !== undefined && { asset: row.asset_id }), ...changes });
+    return this.db.uploads<T>(row.id, action, { previous: row.status, lease: row.busy_until, ...(row.asset_id !== undefined && { asset: row.asset_id }), ...this.selection, ...changes });
   }
 
   private changed() {
