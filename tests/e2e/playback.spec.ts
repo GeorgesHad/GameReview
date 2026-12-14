@@ -119,7 +119,8 @@ test('downloads a standalone note clip directly over bounded ranges and tracks o
     await expect.poll(() => viewed).toEqual([firstViewed, largeFile ? 'note-2' : 'note-1', 'note-3']);
     await page.getByLabel('Viewing status').selectOption('viewed');
     await expect(page.getByRole('heading', { name: 'My notes (3)' })).toBeVisible();
-    await expect(note.getByText('Viewed · Coach Taylor', { exact: true })).toBeVisible();
+    await expect(note.getByText('Viewed', { exact: true })).toBeVisible();
+    await expect(note).not.toContainText('Coach Taylor');
   } finally { await media.close(); }
 });
 
@@ -455,7 +456,7 @@ test('navigates bounded notes in the overlay and keeps full-recording playback a
     await nav.getByRole('button', { name: 'Show note' }).click();
     const overlay = page.getByRole('complementary', { name: 'Active note' });
     await expect(overlay).toContainText('Late run');
-    await expect(overlay).toContainText('Coach Taylor');
+    await expect(overlay).not.toContainText('Coach Taylor');
     await nav.getByRole('button', { name: 'Hide note' }).click();
     const before = signed.length;
     await expect.poll(() => media.active(`/${first}.mp4`)).toBe(0);

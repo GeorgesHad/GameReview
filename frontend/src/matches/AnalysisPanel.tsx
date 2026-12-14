@@ -274,8 +274,7 @@ export function AnalysisPanel({ path, match, staff, refresh }: {
         <p className="text-sm text-[#b9c7bc]">{note.audience === 'category' ? 'All players' : staff ? note.players.map((player) => player.name).join(', ') : 'Assigned to you'}</p>
         <p className="whitespace-pre-wrap">{note.text}</p>
         {staff && <>
-          <p className="text-sm">{note.publication === 'draft' ? 'Draft' : 'Published'}
-            {note.creator && ` · Created by ${note.creator}`}{note.publisher && ` · Published by ${note.publisher}`}</p>
+          <p className="text-sm">{note.publication === 'draft' ? 'Draft' : 'Published'}</p>
           {note.viewing && <NoteViews path={`${base}/${note.id}/recipients`} viewing={note.viewing}
             personal={new URLSearchParams(filter).has('player')} revision={revision} />}
         </>}

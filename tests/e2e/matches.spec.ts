@@ -133,7 +133,8 @@ test('recovers a match upload after reload and appends a previewed CSV without l
         mappings: [{ reference: 'Camera 1', recording: recording?.id }] });
       if (!importId) {
         importId = data.importId;
-        notes = rows.map((row) => ({ ...row, recording: recording!.id, audience: 'category', players: [] }));
+        notes = rows.map((row) => ({ ...row, recording: recording!.id, audience: 'category', players: [],
+          publication: 'published', creator: 'Fixture Creator', publisher: 'Fixture Publisher' }));
         return route.abort();
       }
       expect(data.importId).toBe(importId);
@@ -223,6 +224,9 @@ test('recovers a match upload after reload and appends a previewed CSV without l
   await page.getByRole('combobox', { name: 'Filter by video' }).selectOption('');
   await page.getByRole('button', { name: 'Filter notes' }).click();
   await expect(page.getByText(noteText, { exact: true })).toBeVisible();
+  const noteCard = page.locator('.note-card').filter({ hasText: noteText });
+  await expect(noteCard.getByText('Published', { exact: true })).toBeVisible();
+  await expect(noteCard).not.toContainText(/Fixture Creator|Fixture Publisher/);
   page.once('dialog', (dialog) => dialog.accept());
   await page.getByRole('button', { name: 'Archive match', exact: true }).click();
   await expect(page.getByText('Match archived. Details and notes were kept.')).toBeVisible();

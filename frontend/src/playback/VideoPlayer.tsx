@@ -329,8 +329,7 @@ export function VideoPlayer({ path, recordings, notes, mode, initialRecording, p
             <span className="player-note-counter">Note {noteIndex + 1} of {queue.length}</span>
           </div>
           {noteOpen && <aside className="player-note-text" aria-label="Active note" tabIndex={0}>
-            <div className="text-xs text-emerald-100">{compactClock(clipStamp((activeNote.endMs - activeNote.startMs) / 1000))} clip
-              {activeNote.publisher && ` · ${activeNote.publisher}`}</div>
+            <div className="text-xs text-emerald-100">{compactClock(clipStamp((activeNote.endMs - activeNote.startMs) / 1000))} clip</div>
             <div className="mt-1 whitespace-pre-wrap break-words">{activeNote.text}</div>
           </aside>}
         </div>}
@@ -351,7 +350,7 @@ const ReviewNotes = memo(function ReviewNotes({ notes, recordings, selected, sel
       <button className="review-note" aria-current={selected === note.id ? 'true' : undefined} onClick={() => select(note)}>
         <span className="block font-semibold">{index + 1}. {titles.get(note.recording)} · {compactClock(clipStamp((note.endMs - note.startMs) / 1000))} clip</span>
         <span className="block text-sm text-[#b9c7bc]">{note.audience === 'category' ? 'All players' : 'For you'}</span>
-        {clipAction && <span className="block text-xs text-[#b9c7bc]">{note.viewedAt ? 'Viewed' : 'Unviewed'}{note.publisher && ` · ${note.publisher}`}</span>}
+        {clipAction && <span className="block text-xs text-[#b9c7bc]">{note.viewedAt ? 'Viewed' : 'Unviewed'}</span>}
         <span className="block whitespace-pre-wrap">{note.text}</span>
       </button>
       {clipAction?.(note)}
