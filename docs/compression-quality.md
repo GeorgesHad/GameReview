@@ -35,3 +35,16 @@ Each wall-clock sample is a single conversion on a shared machine. The previous 
 To isolate encoding from 4K downscaling, Chrome and external FFmpeg/libx264 received the same high-quality 1080p derivative at a 4 Mbps target with two-second keyframes. During the first pan at 2–3 seconds, Chrome allocated 3.97 Mbit and reached 0.94095 SSIM. Libx264 allocated 5.08 Mbit and reached 0.96131 SSIM. The ten-second average bitrate was 3.945 versus 4.011 Mbps. Mean SSIM was 0.94613 versus 0.96068, and the worst-frame score was 0.92922 versus 0.95259. MP4 sizes were 4,953,962 and 5,016,984 bytes respectively. This comparison shows that another H.264 encoder can retain more detail at a comparable size. Chrome WebCodecs does not expose libx264's lookahead or rate-control options. FFmpeg served as a benchmark on the development machine.
 
 The updated worker produced no measured visual gain on this browser. Re-encode the affected match on the coach's device with the same preset and compare the reported timestamps in the original and both local outputs. That comparison is still needed to assess the actual browser and hardware combination.
+
+## Faster downscaling for 4K uploads
+
+The worker can resize compatible 8-bit planar 4:2:0 frames by an exact factor of two or three using area averages in their original color space. This avoids the full-frame RGB canvas conversion for common 4K-to-1080p and 4K-to-720p uploads. It reuses two frame buffers and passes the results to the same browser encoder. Other frame formats and resizing ratios use the existing canvas scaler.
+
+In desktop Chrome 158, the 7.55-second 4K match excerpt produced these paired measurements. Conversion time excludes upload and playback. SSIM compares the decoded video to a Lanczos resize of the original at the corresponding resolution.
+
+| Preset | Before | After | Before size | After size | Mean SSIM before / after | Worst half-second SSIM before / after |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 720p Low Bandwidth | 22.5 s | 10.2 s | 1,635,950 bytes | 1,633,166 bytes | 0.97551 / 0.97413 | 0.96737 / 0.96485 |
+| 1080p High Quality | 16.7 s | 15.4 s | 4,922,867 bytes | 4,923,782 bytes | 0.98349 / 0.98340 | 0.98041 / 0.97943 |
+
+Both outputs retained all 227 video frames and passed native seeking and bounded highlight playback. These measurements are from a short clip on one machine. A full-length encode on the coach's device remains unmeasured.

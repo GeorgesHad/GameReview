@@ -49,3 +49,5 @@ Player review opens the first available highlight paused with its feedback expan
 Recording quality uploads support local source inspection, sequential optional compression, atomic storage reservations and independent retries under one recording ID. Playback, sharing and note downloads use the highest ready quality. Migration `20261214000000` enables the new interface and preserves legacy single-file recordings. Hosted migration, short live R2 verification and physical-device encoding and playback checks are pending. [Coach guide and DEV rollout](README.md#prepare-and-upload-recording-qualities)
 
 The compression worker now uses the browser-selected AVC encoder and an explicit VBR target. Synthetic motion tests found no visual change in Chrome. Verification on the affected recording and physical encoder is pending. [Compression quality measurements](docs/compression-quality.md)
+
+Exact reductions of compatible 4K frames now bypass RGB canvas scaling in the quality worker. The 720p sample conversion took 10.2 seconds instead of 22.5, with a similar output size. [Compression measurements](docs/compression-quality.md)

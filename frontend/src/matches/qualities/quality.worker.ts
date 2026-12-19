@@ -2,6 +2,7 @@ import { ALL_FORMATS, BlobSource, Conversion, Input, MP4, Mp4OutputFormat, Outpu
 import type { ConversionResult, ConversionRequest } from './conversion-protocol';
 import { audioBitrate, compressionPresets, outputDimensions } from './presets';
 import type { SourceVideo } from './presets';
+import { createIntegerDownscaler, integerDownscaleFactor } from './downscale';
 
 let cancelled = false;
 let conversion: Conversion | undefined;
@@ -55,6 +56,12 @@ async function convert(request: Extract<ConversionRequest, { type: 'convert' }>)
   let saved = false;
   try {
     const [sourceVideo, sourceAudio] = await Promise.all([input.getPrimaryVideoTrack(), input.getPrimaryAudioTrack()]);
+    const factor = integerDownscaleFactor(source, dimensions);
+    const useIntegerScale = factor && sourceVideo && await sourceVideo.getRotation() === 0 && !await sourceVideo.getFlip();
+    const sizeOptions = useIntegerScale ? {
+      processedWidth: dimensions.width, processedHeight: dimensions.height,
+      process: createIntegerDownscaler(dimensions, factor),
+    } : dimensions;
     const handle = await directory.getFileHandle(name, { create: true });
     created = true;
     if (!handle.createWritable) throw new Error('This browser cannot write compressed files locally. Upload the original or convert it externally.');
@@ -70,7 +77,7 @@ async function convert(request: Extract<ConversionRequest, { type: 'convert' }>)
       video: {
         // Mediabunny probes the actual codec config. Its acceleration hint also applies to the source decoder.
         // Leave frameRate unset so conversion keeps source timestamps, including variable-rate footage.
-        ...dimensions, fit: 'contain', codec: 'avc', keyFrameInterval: 2,
+        ...sizeOptions, fit: 'contain', codec: 'avc', keyFrameInterval: 2,
         quality: new Quality({ bitrate: compressionPresets[quality].bitrate, bitrateMode: 'variable' }),
         allowTransformationMetadata: false, forceTranscode: true,
       },
