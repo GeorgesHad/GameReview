@@ -98,6 +98,8 @@ Open **Search & filters** in Analysis notes or Members when you need to narrow t
 
 Compression requires a secure browser context, AAC/H.264 support as needed, WebCodecs and writable File System Access. Use a current desktop Chrome or Edge browser, subject to the OS and available encoders. Original-quality uploads work independently of compression support. You can also convert externally and upload a compatible MP4 as the original. Conversion time, battery use and output size depend on the recording and device. Prefer a plugged-in desktop with sufficient free disk space for all planned outputs. AAC is copied when compatible or encoded if supported. A codec failure leaves the upload waiting for an explicit choice.
 
+Browser encoders can allocate bits differently during fast pans at the same preset. [Compression quality measurements](docs/compression-quality.md)
+
 For DEV rollout, open **GitHub Actions → Apply Supabase migrations** on `develop` after deployment. Run with **Apply** unchecked, review the plan, then run with **Apply** checked and verify `20261214000000` in both migration history columns. Existing single-file uploads remain available until the migration is applied. The private R2 bucket, CORS, credentials, Worker URL and storage budget use the existing configuration. Test with a short recording in the existing DEV environment and confirm that its qualities share one recording, each version counts toward the budget, a note still plays and downloads, and archiving removes each object. Check hardware performance and playback on physical devices where those results matter.
 
 ## Share a full recording

@@ -1,4 +1,4 @@
-import { ALL_FORMATS, BlobSource, Conversion, Input, MP4, Mp4OutputFormat, Output, StreamTarget } from 'mediabunny';
+import { ALL_FORMATS, BlobSource, Conversion, Input, MP4, Mp4OutputFormat, Output, Quality, StreamTarget } from 'mediabunny';
 import type { ConversionResult, ConversionRequest } from './conversion-protocol';
 import { audioBitrate, compressionPresets, outputDimensions } from './presets';
 import type { SourceVideo } from './presets';
@@ -65,15 +65,15 @@ async function convert(request: Extract<ConversionRequest, { type: 'convert' }>)
       close: () => sink.close(),
     }), { chunked: true, chunkSize: 4 * 1024 * 1024 });
     const output = new Output({ format: new Mp4OutputFormat({ fastStart: 'reserve' }), target });
-    const video = {
-      ...dimensions, fit: 'contain' as const, codec: 'avc' as const, bitrate: compressionPresets[quality].bitrate,
-      keyFrameInterval: 2, allowTransformationMetadata: false, forceTranscode: true,
-    };
-    const encoder = await VideoEncoder.isConfigSupported({ codec: 'avc1.640033', ...dimensions,
-      bitrate: video.bitrate, framerate: source.fps ?? 30, hardwareAcceleration: 'prefer-hardware' });
     conversion = await Conversion.init({
       input, output, tracks: 'primary', trim: { start: 0 },
-      video: { ...video, hardwareAcceleration: encoder.supported ? 'prefer-hardware' : 'no-preference' },
+      video: {
+        // Mediabunny probes the actual codec config. Its acceleration hint also applies to the source decoder.
+        // Leave frameRate unset so conversion keeps source timestamps, including variable-rate footage.
+        ...dimensions, fit: 'contain', codec: 'avc', keyFrameInterval: 2,
+        quality: new Quality({ bitrate: compressionPresets[quality].bitrate, bitrateMode: 'variable' }),
+        allowTransformationMetadata: false, forceTranscode: true,
+      },
       audio: source.audioCodec === 'aac' ? { codec: 'aac' } : { codec: 'aac', bitrate: audioBitrate },
       showWarnings: false,
     });

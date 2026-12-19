@@ -255,10 +255,19 @@ test('recovers a match upload after reload and appends a previewed CSV without l
 test('prepares two disk-backed qualities locally and retries only the unfinished upload', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop-chromium', 'Encoding and writable folder access are exercised in desktop Chromium.');
   test.setTimeout(60_000);
-  const { ALL_FORMATS, BufferSource, Input } = await import('mediabunny');
+  const { ALL_FORMATS, BufferSource, EncodedPacketSink, Input } = await import('mediabunny');
   const inputPath = 'tests/fixtures/quality-source-avc-aac.mp4';
   const source = new Input({ formats: ALL_FORMATS, source: new BufferSource(await readFile(inputPath)) });
   const sourceAudioStart = await (await source.getPrimaryAudioTrack())!.getFirstTimestamp();
+  const sourceVideo = (await source.getPrimaryVideoTrack())!;
+  const timestamps = async (track: typeof sourceVideo) => {
+    const times: number[] = [];
+    for await (const packet of new EncodedPacketSink(track).packets(undefined, undefined, { metadataOnly: true })) {
+      times.push(packet.timestamp);
+    }
+    return times.sort((a, b) => a - b);
+  };
+  const sourceTimestamps = await timestamps(sourceVideo);
   source.dispose();
   const token = `eyJhbGciOiJIUzI1NiJ9.${Buffer.from(JSON.stringify({ sub: user.id, exp: Date.now() / 1000 + 1800 })).toString('base64url')}.fixture`;
   const uploads = new Map<string, Buffer>();
@@ -370,6 +379,9 @@ test('prepares two disk-backed qualities locally and retries only the unfinished
       expect(await video.getDisplayWidth()).toBe(variant.quality === '720-low' ? 1280 : 1920);
       expect(await video.getDisplayHeight()).toBe(variant.quality === '720-low' ? 720 : 1080);
       expect((await video.computePacketStats(60)).averagePacketRate).toBeCloseTo(24, 1);
+      const convertedTimestamps = await timestamps(video);
+      expect(convertedTimestamps).toHaveLength(sourceTimestamps.length);
+      for (const [index, time] of convertedTimestamps.entries()) expect(time).toBeCloseTo(sourceTimestamps[index]!, 5);
       expect(await video.getFirstTimestamp()).toBeCloseTo(0, 2);
       expect(await audio.getFirstTimestamp()).toBeCloseTo(sourceAudioStart, 2);
       expect(await output.computeDuration()).toBeCloseTo(2.5, 2);
